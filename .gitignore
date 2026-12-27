@@ -7,3 +7,4 @@ Payload/
 *.ipa
 .DS_Store
 src/
+Widget/Info.plist

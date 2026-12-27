@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import WidgetKit
 
 let french = (Locale.preferredLanguages.first ?? "en").hasPrefix("fr")
 func L(_ en: String, _ fr: String) -> String { french ? fr : en }
@@ -76,8 +77,18 @@ struct Item: Identifiable, Codable, Equatable {
     private func save() {
         guard !loading, !demo else { return }
         do { try JSONEncoder().encode(items).write(to: file, options: .atomic); UserDefaults.standard.set(try JSONEncoder().encode(places), forKey: "places") } catch { message = L("That didn't save: ", "Pas enregistré : ") + error.localizedDescription }
-        backupNow(after: 2)
+        backupNow(after: 2); share()
     }
+
+    @Published var widgetReady = true
+    var glance: Glance {
+        let open = items.filter { !$0.done }, todo = open.filter { $0.kind == .todo }.sorted { ($0.date ?? .distantFuture, $0.created) < ($1.date ?? .distantFuture, $1.created) }, buy = open.filter { $0.kind == .groceries }
+        let row: (Item) -> Glance.Row = { .init(id: $0.id.uuidString, text: String($0.text.prefix(80)), date: $0.date, alarm: $0.alarm) }
+        return Glance(todo: todo.prefix(6).map(row), buy: buy.prefix(6).map(row), todoCount: todo.count, buyCount: buy.count, french: french)
+    }
+    /// Gives the widget its copy of the list.
+    func share() { guard !demo else { return }; widgetReady = SharedBox.write(glance); WidgetCenter.shared.reloadAllTimelines() }
+    func tickFromWidget(_ id: UUID) async { if items.first(where: { $0.id == id })?.done == false { toggle(id) }; await settle() }
 
     /// Rebuilds every notification and alarm from the list, one run at a time.
     func sync() {

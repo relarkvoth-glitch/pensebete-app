@@ -5,7 +5,8 @@ targets:
   PenseBete:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
+    dependencies: [{ target: PenseBeteWidget }]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.relarkvoth.pensebete } }
     info:
       path: App/Info.plist
@@ -15,10 +16,22 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, fr]
-        UIRequiresFullScreen: true
+        CFBundleURLTypes: [{ CFBundleURLName: com.relarkvoth.pensebete, CFBundleURLSchemes: [pensebete] }]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSAlarmKitUsageDescription: Pour faire sonner les alarmes que tu demandes. / To ring the alarms you ask for.
         NSLocationWhenInUseUsageDescription: Pour te rappeler tes courses quand tu arrives au magasin. / To remind you of your groceries at the shop.
         NSMicrophoneUsageDescription: Pour dicter tes rappels. / To dictate your reminders.
         NSSpeechRecognitionUsageDescription: Pour transformer ta voix en texte. / To turn your voice into text.
+  PenseBeteWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.relarkvoth.pensebete.widget, SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET", ASSETCATALOG_COMPILER_APPICON_NAME: "" } }
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Pense-bête
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }

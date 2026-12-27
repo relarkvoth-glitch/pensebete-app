@@ -26,8 +26,13 @@ struct ContentView: View {
     private var ink: Color { tab == .todo ? .blueInk : .greenInk }
 
     var body: some View {
+        if ProcessInfo.processInfo.arguments.contains("-widget") { WidgetDemo(glance: store.glance) } else { main }
+    }
+
+    private var main: some View {
         VStack(spacing: 0) { header; list }
             .tint(ink).background(Color(.systemBackground))
+            .onOpenURL { u in if u.host() == "dictate" { tab = .todo; editing = nil; settings = false; if !voice.on { voice.toggle(language: lang) } } }
             .onChange(of: voice.text) { _, t in if !t.isEmpty { text = t } }
             .onChange(of: voice.problem) { _, t in if !t.isEmpty { store.message = t } }
             .sheet(item: $editing) { Editor(item: $0).environmentObject(store) }
@@ -190,6 +195,7 @@ struct SettingsView: View {
                 Section {
                     NavigationLink { BackupView().environmentObject(store) } label: { LabeledContent(L("Backup", "Sauvegarde"), value: !Backup.chosen ? L("Off", "Non") : store.backupProblem == nil ? L("On", "Oui") : L("Problem", "Problème")) }
                     NavigationLink { PlacesView().environmentObject(store) } label: { LabeledContent(L("Shops", "Magasins"), value: store.places.isEmpty ? L("None", "Aucun") : "\(store.places.count)") }
+                    LabeledContent("Widget", value: store.widgetReady ? L("Ready", "Prêt") : L("Not possible with this certificate", "Impossible avec ce certificat"))
                 }
                 Section { Picker(L("Alarms ring again after", "Les alarmes resonnent après"), selection: $store.snooze) { ForEach([5, 10, 15], id: \.self) { Text("\($0) min").tag($0) }; Text(L("Never", "Jamais")).tag(0) } }
                 Section { TextField(L("Your name, to sign emails", "Ton nom, pour signer les e-mails"), text: $name).textContentType(.name) }
@@ -199,5 +205,17 @@ struct SettingsView: View {
             }
             .navigationTitle(L("Settings", "Réglages")).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }
+    }
+}
+
+/// Shows the widget's three sizes on one page, for the build's pictures only.
+private struct WidgetDemo: View {
+    let glance: Glance
+    var body: some View {
+        VStack(spacing: 16) {
+            GlanceView(glance: glance, now: .now, size: .small).padding(16).frame(width: 170, height: 170).background(Color(.systemBackground), in: .rect(cornerRadius: 26))
+            GlanceView(glance: glance, now: .now, size: .medium).padding(16).frame(width: 364, height: 170).background(Color(.systemBackground), in: .rect(cornerRadius: 26))
+            GlanceView(glance: glance, now: .now, size: .large).padding(16).frame(width: 364, height: 382).background(Color(.systemBackground), in: .rect(cornerRadius: 26))
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.gray)
     }
 }

@@ -12,7 +12,7 @@ except Exception as e: print("no earlier versions:", e); before = []
 app = {"name": "Pense-bête", "bundleIdentifier": "com.relarkvoth.pensebete", "developerName": "relarkvoth-glitch", "subtitle": "Pour ne plus rien oublier",
        "localizedDescription": about, "iconURL": f"{raw}/icon.png", "tintColor": "2440E8", "category": "utilities",
        "versions": [new] + [x for x in before if x["version"] != v][:5],
-       "appPermissions": {"entitlements": [], "privacy": {
+       "appPermissions": {"entitlements": ["com.apple.security.application-groups"], "privacy": {
            "NSAlarmKitUsageDescription": "Pour faire sonner les alarmes que tu demandes. / To ring the alarms you ask for.",
            "NSLocationWhenInUseUsageDescription": "Pour te rappeler tes courses quand tu arrives au magasin. / To remind you of your groceries at the shop.",
            "NSMicrophoneUsageDescription": "Pour dicter tes rappels. / To dictate your reminders.",
