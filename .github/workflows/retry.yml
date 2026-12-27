@@ -1,0 +1,14 @@
+name: Retry
+# GitHub sometimes has no Mac free and gives up after 15 minutes. This asks again.
+on: { workflow_run: { workflows: [Build], types: [completed] } }
+permissions: { actions: write, contents: read }
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 10
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", R: "${{ github.repository }}", ID: "${{ github.event.workflow_run.id }}" }
+    steps:
+      - run: |
+          N=$(gh api "repos/$R/actions/runs/$ID/jobs" --jq '[.jobs[] | select((.steps | length) == 0)] | length')
+          LAST=$(gh api "repos/$R/actions/workflows/build.yml/runs?per_page=1" --jq '.workflow_runs[0].id')
+          if [ "$N" -gt 0 ] && [ "$LAST" = "$ID" ]; then sleep 60; gh run rerun "$ID" --repo "$R"; else echo "A real failure, or a newer run: nothing to do"; fi
