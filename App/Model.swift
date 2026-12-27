@@ -17,6 +17,13 @@ struct Item: Identifiable, Codable, Equatable {
     var done = false
     var doneAt: Date?
     var created = Date()
+    // Added later: keep every new field optional, so that lists already saved still open.
+    var snooze: Int?
+    var mailTo: String?
+    var mailSubject: String?
+    var mailBody: String?
+
+    var isMail: Bool { kind == .todo && (mailBody != nil || text.range(of: "(?<!\\p{L})(?:e-?mails?|mails?|courriels?|[ée]crire [àa]u?|write to)(?!\\p{L})", options: [.regularExpression, .caseInsensitive]) != nil) }
 }
 
 @MainActor final class Store: ObservableObject {
@@ -26,6 +33,8 @@ struct Item: Identifiable, Codable, Equatable {
     @Published var trouble: String?
     @AppStorage("checkOn") var checkOn = true { didSet { sync() } }
     @AppStorage("checkMinutes") var checkMinutes = 17 * 60 + 50 { didSet { sync() } }
+
+    @AppStorage("snooze") var snooze = 10 { didSet { sync() } }
 
     private let file = URL.documentsDirectory.appending(path: "items.json")
     private var loading = true, job: Task<Void, Never>?
@@ -51,6 +60,9 @@ struct Item: Identifiable, Codable, Equatable {
         let snap = items, on = checkOn, at = checkMinutes
         job = Task { _ = await previous?.value; if Task.isCancelled { return }; let t = await Scheduler.shared.apply(snap, checkOn: on, checkMinutes: at); if !Task.isCancelled { trouble = t } }
     }
+
+    /// Waits until the reminders are really set, for Siri.
+    func settle() async { _ = await job?.value }
 
     func add(_ raw: String, tab: Kind) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }
@@ -79,6 +91,7 @@ struct Item: Identifiable, Codable, Equatable {
     func toggle(_ id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         // A repeating item moves on to its next day instead of closing.
+        Scheduler.shared.cancelSnooze(id.uuidString)
         if !items[i].done, !items[i].weekdays.isEmpty, let d = items[i].date {
             items[i].date = Store.next(d, items[i].weekdays); message = L("Done. Next: ", "Fait. Prochaine fois : ") + when(items[i].date!).lowercasedFirst; return
         }
@@ -97,7 +110,7 @@ struct Item: Identifiable, Codable, Equatable {
         let c = Calendar.current, t = c.startOfDay(for: Date())
         func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { c.date(bySettingHour: h, minute: m, second: 0, of: c.date(byAdding: .day, value: d, to: t)!)! }
         return [Item(text: L("Call the garage", "Appeler le garage"), date: at(-1, 17)), Item(text: L("Get up for a run", "Se lever pour courir"), date: at(1, 5, 50), alarm: true, weekdays: [3, 6]),
-                Item(text: L("Email the bank", "Écrire à la banque"), date: at(1, 10), note: L("Ask for the statement", "Demander le relevé")), Item(text: L("Sort the photos", "Trier les photos")),
+                Item(text: L("Email the bank", "Écrire un mail à la banque"), date: at(1, 10), note: L("Ask for the statement", "Demander le relevé")), Item(text: L("Sort the photos", "Trier les photos")),
                 Item(text: L("Rice", "Riz"), kind: .groceries), Item(text: L("Milk", "Lait"), kind: .groceries), Item(text: L("Yogurt", "Yaourt"), kind: .groceries), Item(text: L("Bread", "Pain"), kind: .groceries, done: true, doneAt: Date())]
     }
 }

@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var busy = false
     @State private var editing: Item?
     @State private var settings = false
+    @State private var writing: Item?
     @State private var showDone = false
     @FocusState private var typing: Bool
     private var band: Color { tab == .todo ? .blueBand : .greenBand }
@@ -29,6 +30,8 @@ struct ContentView: View {
             .onChange(of: voice.text) { _, t in if !t.isEmpty { text = t } }
             .onChange(of: voice.problem) { _, t in if !t.isEmpty { store.message = t } }
             .sheet(item: $editing) { Editor(item: $0).environmentObject(store) }
+            .sheet(item: $writing) { MailView(item: $0).environmentObject(store) }
+            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.alarm } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true } } }
             .sheet(isPresented: $settings) { SettingsView(lang: $lang).environmentObject(store) }
     }
 
@@ -114,6 +117,7 @@ struct ContentView: View {
                     if !i.note.isEmpty { Text(i.note).font(.subheadline).foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain)
+            if i.isMail, !i.done { Button { writing = i } label: { Image(systemName: "envelope.fill").frame(width: 44, height: 44).foregroundStyle(ink) }.buttonStyle(.plain).accessibilityLabel(L("Write the email", "Écrire l'e-mail")) }
         }
         .alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
         .listRowInsets(.init(top: 5, leading: 14, bottom: 5, trailing: 16))
@@ -139,9 +143,19 @@ struct Editor: View {
                         DatePicker(L("When", "Quand"), selection: $date).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB"))
                         Button(L("Tomorrow at 9:00", "Demain à 9h")) { let c = Calendar.current; date = c.date(bySettingHour: 9, minute: 0, second: 0, of: c.date(byAdding: .day, value: 1, to: Date())!)! }
                         Toggle(isOn: $item.alarm) { VStack(alignment: .leading) { Text(L("Ring like an alarm", "Sonner comme une alarme")); Text(L("Even on silent", "Même en silencieux")).font(.footnote).foregroundStyle(.secondary) } }
-                        if !item.weekdays.isEmpty { Button(L("Stop repeating", "Ne plus répéter")) { item.weekdays = [] } }
+                        if item.alarm { Picker(L("Ring again after", "Resonner après"), selection: $item.snooze) {
+                            Text(L("Usual (\(store.snooze == 0 ? "never" : "\(store.snooze) min"))", "Habituel (\(store.snooze == 0 ? "jamais" : "\(store.snooze) min"))")).tag(Int?.none)
+                            ForEach([5, 10, 15], id: \.self) { Text("\($0) min").tag(Int?.some($0)) }; Text(L("Never", "Jamais")).tag(Int?.some(0)) } }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(L("Repeat", "Répéter"))
+                            HStack(spacing: 6) { ForEach([2, 3, 4, 5, 6, 7, 1], id: \.self) { d in
+                                let on = item.weekdays.contains(d)
+                                Button { if on { item.weekdays.removeAll { $0 == d } } else { item.weekdays = (item.weekdays + [d]).sorted() } } label: { Text((french ? ["D", "L", "M", "M", "J", "V", "S"] : ["S", "M", "T", "W", "T", "F", "S"])[d - 1]).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 40).foregroundStyle(on ? Color.white : .primary).background(on ? Color.blueBand : Color(.tertiarySystemFill), in: .circle) }
+                                    .buttonStyle(.plain).accessibilityLabel(Calendar.current.weekdaySymbols[d - 1]).accessibilityAddTraits(on ? .isSelected : [])
+                            } }
+                        }
                     }
-                } footer: { if remind { Text(date <= Date() ? L("This time has passed.", "Cette heure est passée.") : L("You're asked again after 30 minutes and 2 hours, until you tick it.", "On te redemande après 30 minutes puis 2 heures, tant que ce n'est pas coché.")) } }
+                } footer: { if remind { Text(date <= Date() && item.weekdays.isEmpty ? L("This time has passed.", "Cette heure est passée.") : L("You're asked again after 30 minutes and 2 hours, until you tick it.", "On te redemande après 30 minutes puis 2 heures, tant que ce n'est pas coché.")) } }
                 Section { TextField(L("Note", "Note"), text: $item.note, axis: .vertical) }
                 Section { Button(L("Delete", "Supprimer"), role: .destructive) { store.delete(item.id); dismiss() } }
             }
@@ -150,6 +164,7 @@ struct Editor: View {
                 ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "Annuler")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(L("Save", "Enregistrer")) {
                     var x = item; x.date = remind ? date : nil; x.alarm = remind && item.alarm; if !remind { x.weekdays = [] }
+                    if remind, !x.weekdays.isEmpty, date <= Date() || !x.weekdays.contains(Calendar.current.component(.weekday, from: date)) { x.date = Store.next(date, x.weekdays) }
                     if let n = store.items.firstIndex(where: { $0.id == x.id }) { store.items[n] = x }; dismiss()
                 }.disabled(item.text.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
@@ -162,6 +177,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var lang: String
     @State private var result = ""
+    @AppStorage("myName") private var name = ""
     var body: some View {
         NavigationStack {
             Form {
@@ -169,6 +185,8 @@ struct SettingsView: View {
                     Toggle(L("Daily check-in", "Question du jour"), isOn: $store.checkOn)
                     if store.checkOn { DatePicker(L("Time", "Heure"), selection: Binding(get: { Calendar.current.date(bySettingHour: store.checkMinutes / 60, minute: store.checkMinutes % 60, second: 0, of: Date())! }, set: { let c = Calendar.current; store.checkMinutes = c.component(.hour, from: $0) * 60 + c.component(.minute, from: $0) }), displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB")) }
                 } footer: { Text(L("Asks about everything still unticked, every day until you tick it. If you don't open the app for a week, it stops.", "Te demande chaque jour où en est ce qui n'est pas coché. Si tu n'ouvres pas l'app pendant une semaine, ça s'arrête.")) }
+                Section { Picker(L("Alarms ring again after", "Les alarmes resonnent après"), selection: $store.snooze) { ForEach([5, 10, 15], id: \.self) { Text("\($0) min").tag($0) }; Text(L("Never", "Jamais")).tag(0) } }
+                Section { TextField(L("Your name, to sign emails", "Ton nom, pour signer les e-mails"), text: $name).textContentType(.name) }
                 Section { Picker(L("Dictation language", "Langue de la dictée"), selection: $lang) { Text("Français").tag("fr-FR"); Text("English").tag("en-GB"); Text("Nederlands").tag("nl-BE") } }
                 Section { Button(L("Test an alarm", "Tester une alarme")) { Task { result = await Scheduler.shared.testAlarm() } } } footer: { Text(result) }
                 Section { LabeledContent("Version", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ")") } footer: { Text(L("Your list stays on this iPhone.", "Ta liste reste sur cet iPhone.")) }

@@ -2,8 +2,26 @@ import Foundation
 import SwiftUI
 import UserNotifications
 import AlarmKit
+import AppIntents
 
 nonisolated struct AlarmInfo: AlarmMetadata {}
+
+/// The second button of a ringing alarm: stops it and rings again a few minutes later.
+struct SnoozeIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Snooze"
+    static let isDiscoverable = false
+    @Parameter(title: "Alarm") var alarm: String
+    @Parameter(title: "Item") var item: String
+    @Parameter(title: "Name") var name: String
+    @Parameter(title: "Minutes") var minutes: Int
+    init() {}
+    init(alarm: String, item: String, name: String, minutes: Int) { self.alarm = alarm; self.item = item; self.name = name; self.minutes = minutes }
+    func perform() async throws -> some IntentResult {
+        if let id = UUID(uuidString: alarm) { try? AlarmManager.shared.stop(id: id) }
+        try await Scheduler.shared.snooze(item: item, name: name, minutes: minutes)
+        return .result()
+    }
+}
 
 @MainActor final class Scheduler: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Scheduler()
@@ -11,8 +29,8 @@ nonisolated struct AlarmInfo: AlarmMetadata {}
 
     func start() {
         center.delegate = self
-        let done = UNNotificationAction(identifier: "DONE", title: L("Done", "C'est fait")), later = UNNotificationAction(identifier: "LATER", title: L("In 1 hour", "Dans 1 heure"))
-        center.setNotificationCategories([UNNotificationCategory(identifier: "ITEM", actions: [done, later], intentIdentifiers: [])])
+        let done = UNNotificationAction(identifier: "DONE", title: L("Done", "C'est fait")), soon = UNNotificationAction(identifier: "SOON", title: L("In 10 minutes", "Dans 10 minutes")), later = UNNotificationAction(identifier: "LATER", title: L("In 1 hour", "Dans 1 heure"))
+        center.setNotificationCategories([UNNotificationCategory(identifier: "ITEM", actions: [done, soon, later], intentIdentifiers: [])])
     }
 
     /// Returns a sentence for the person when something will not ring.
@@ -20,6 +38,7 @@ nonisolated struct AlarmInfo: AlarmMetadata {}
         let open = items.filter { !$0.done }, now = Date()
         var trouble: String?
         let failed = await alarms(open.filter { $0.alarm && ($0.date ?? now) > now || $0.alarm && !$0.weekdays.isEmpty }, &trouble)
+        for id in snoozes.keys where id != "test" && !open.contains(where: { $0.id.uuidString == id && $0.alarm }) { cancelSnooze(id) }
         if Task.isCancelled { return nil }
         guard !open.isEmpty else { center.removeAllPendingNotificationRequests(); return trouble }
         let ok = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
@@ -28,6 +47,7 @@ nonisolated struct AlarmInfo: AlarmMetadata {}
         var wanted: [(Date, String, String, String, UUID?)] = []
         for i in open { if let d = i.date {
             if !i.alarm || failed.contains(i.id) { wanted.append((d, "\(i.id).0", i.text, i.note, i.id)) }
+            if !i.weekdays.isEmpty, !i.alarm { wanted.append((Store.next(d, i.weekdays), "\(i.id).n", i.text, i.note, i.id)) }
             let q = L("Did you do it?", "C'est fait ?")
             wanted.append((d.addingTimeInterval(1800), "\(i.id).1", i.text, q, i.id)); wanted.append((d.addingTimeInterval(7200), "\(i.id).2", i.text, q, i.id))
         } }
@@ -67,7 +87,7 @@ nonisolated struct AlarmInfo: AlarmMetadata {}
 
     private func alarms(_ items: [Item], _ trouble: inout String?) async -> Set<UUID> {
         let m = AlarmManager.shared; var known = set, failed = Set<UUID>()
-        let sign: (Item) -> String = { "\($0.text)|\($0.weekdays.isEmpty ? $0.date!.timeIntervalSince1970 : 0)|\(hour($0.date!))|\($0.weekdays)" }
+        let sign: (Item) -> String = { "\($0.text)|\(Self.minutes($0.snooze))|\($0.weekdays.isEmpty ? $0.date!.timeIntervalSince1970 : 0)|\(hour($0.date!))|\($0.weekdays)" }
         for id in known.keys where !items.contains(where: { $0.id.uuidString == id }) { if let u = UUID(uuidString: id) { try? m.cancel(id: u) }; known[id] = nil }
         set = known
         for i in items where known[i.id.uuidString] != sign(i) {
@@ -75,26 +95,38 @@ nonisolated struct AlarmInfo: AlarmMetadata {}
                 guard try await m.requestAuthorization() == .authorized else {
                     trouble = L("Alarms are not allowed, so you'll get a notification instead.", "Les alarmes ne sont pas autorisées : tu auras une notification à la place."); failed.insert(i.id); continue }
                 try? m.cancel(id: i.id)
-                try await schedule(i.id, i.text, i.date!, i.weekdays); known[i.id.uuidString] = sign(i); set = known
+                try await schedule(i.id, i.text, i.date!, i.weekdays, item: i.id.uuidString, snooze: Self.minutes(i.snooze)); known[i.id.uuidString] = sign(i); set = known
             } catch { trouble = L("An alarm could not be set: ", "Une alarme n'a pas pu être mise : ") + error.localizedDescription; failed.insert(i.id); known[i.id.uuidString] = nil; set = known }
         }
         return failed
     }
 
-    private func schedule(_ id: UUID, _ title: String, _ date: Date, _ days: [Int]) async throws {
+    static func minutes(_ own: Int?) -> Int { own ?? (UserDefaults.standard.object(forKey: "snooze") as? Int ?? 10) }
+
+    private var snoozes: [String: String] { get { UserDefaults.standard.dictionary(forKey: "snoozes") as? [String: String] ?? [:] } set { UserDefaults.standard.set(newValue, forKey: "snoozes") } }
+    func cancelSnooze(_ item: String) { if let s = snoozes[item], let id = UUID(uuidString: s) { try? AlarmManager.shared.cancel(id: id); snoozes[item] = nil } }
+    func snooze(item: String, name: String, minutes: Int) async throws {
+        cancelSnooze(item); let id = UUID()
+        try await schedule(id, name, Date().addingTimeInterval(Double(minutes) * 60), [], item: item, snooze: minutes); snoozes[item] = id.uuidString
+    }
+
+    private func schedule(_ id: UUID, _ title: String, _ date: Date, _ days: [Int], item: String, snooze: Int) async throws {
         let names: [Locale.Weekday] = [.sunday, .monday, .tuesday, .wednesday, .thursday, .friday, .saturday], c = Calendar.current
         let when: Alarm.Schedule = days.isEmpty ? .fixed(date)
             : .relative(.init(time: .init(hour: c.component(.hour, from: date), minute: c.component(.minute, from: date)), repeats: .weekly(days.map { names[$0 - 1] })))
         let stop = AlarmButton(text: LocalizedStringResource(stringLiteral: L("Stop", "Arrêter")), textColor: .white, systemImageName: "stop.circle")
-        let alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), stopButton: stop)
+        let alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), stopButton: stop,
+            secondaryButton: snooze > 0 ? AlarmButton(text: LocalizedStringResource(stringLiteral: L("In \(snooze) min", "Dans \(snooze) min")), textColor: .white, systemImageName: "zzz") : nil,
+            secondaryButtonBehavior: snooze > 0 ? .custom : nil)
         let look = AlarmAttributes<AlarmInfo>(presentation: AlarmPresentation(alert: alert), metadata: AlarmInfo(), tintColor: .blue)
-        _ = try await AlarmManager.shared.schedule(id: id, configuration: AlarmManager.AlarmConfiguration<AlarmInfo>(schedule: when, attributes: look))
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: AlarmManager.AlarmConfiguration<AlarmInfo>(schedule: when, attributes: look,
+            secondaryIntent: snooze > 0 ? SnoozeIntent(alarm: id.uuidString, item: item, name: title, minutes: snooze) : nil))
     }
 
     func testAlarm() async -> String {
         do {
             guard try await AlarmManager.shared.requestAuthorization() == .authorized else { return L("Alarms are not allowed. Turn them on in Settings.", "Les alarmes ne sont pas autorisées. Active-les dans Réglages.") }
-            try await schedule(UUID(), L("Test alarm", "Alarme de test"), Date().addingTimeInterval(60), [])
+            try await schedule(UUID(), L("Test alarm", "Alarme de test"), Date().addingTimeInterval(60), [], item: "test", snooze: Self.minutes(nil))
             return L("It rings in 1 minute. Lock your iPhone and wait.", "Elle sonne dans 1 minute. Verrouille ton iPhone et attends.")
         } catch { return L("Not set: ", "Pas mise : ") + error.localizedDescription }
     }
@@ -106,7 +138,7 @@ nonisolated struct AlarmInfo: AlarmMetadata {}
         await MainActor.run {
             let store = Store.shared
             guard let i = store.items.first(where: { $0.id == id }), !i.done else { return }
-            if action == "DONE" { store.toggle(id) } else if action == "LATER" { if i.weekdays.isEmpty { store.later(id, by: 3600) } else { store.items.append(Item(text: i.text, date: Date().addingTimeInterval(3600))) } }
+            if action == "DONE" { store.toggle(id) } else if action == "LATER" || action == "SOON" { let s: TimeInterval = action == "SOON" ? 600 : 3600; if i.weekdays.isEmpty { store.later(id, by: s) } else { store.items.append(Item(text: i.text, date: Date().addingTimeInterval(s))) } }
         }
         try? await Task.sleep(for: .seconds(2))   // leave time to save and reschedule in the background
     }
