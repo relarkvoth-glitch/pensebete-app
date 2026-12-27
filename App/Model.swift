@@ -1,0 +1,113 @@
+import Foundation
+import SwiftUI
+
+let french = (Locale.preferredLanguages.first ?? "en").hasPrefix("fr")
+func L(_ en: String, _ fr: String) -> String { french ? fr : en }
+
+enum Kind: String, Codable { case todo, groceries }
+
+struct Item: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var text: String
+    var kind: Kind = .todo
+    var date: Date?
+    var alarm = false
+    var weekdays: [Int] = []
+    var note = ""
+    var done = false
+    var doneAt: Date?
+    var created = Date()
+}
+
+@MainActor final class Store: ObservableObject {
+    static let shared = Store()
+    @Published var items: [Item] = [] { didSet { if oldValue != items { save(); sync() } } }
+    @Published var message = ""
+    @Published var trouble: String?
+    @AppStorage("checkOn") var checkOn = true { didSet { sync() } }
+    @AppStorage("checkMinutes") var checkMinutes = 17 * 60 + 50 { didSet { sync() } }
+
+    private let file = URL.documentsDirectory.appending(path: "items.json")
+    private var loading = true, job: Task<Void, Never>?
+    let demo = ProcessInfo.processInfo.arguments.contains("-demo")
+
+    init() {
+        if demo { items = Store.samples } else if let d = try? Data(contentsOf: file) {
+            if let a = try? JSONDecoder().decode([Item].self, from: d) { items = a }
+            else { try? FileManager.default.copyItem(at: file, to: URL.documentsDirectory.appending(path: "items-backup-\(Int(Date().timeIntervalSince1970)).json")) }
+        }
+        loading = false
+    }
+
+    private func save() {
+        guard !loading, !demo else { return }
+        do { try JSONEncoder().encode(items).write(to: file, options: .atomic) } catch { message = L("That didn't save: ", "Pas enregistré : ") + error.localizedDescription }
+    }
+
+    /// Rebuilds every notification and alarm from the list, one run at a time.
+    func sync() {
+        guard !loading, !demo else { return }
+        let previous = job; previous?.cancel()
+        let snap = items, on = checkOn, at = checkMinutes
+        job = Task { _ = await previous?.value; if Task.isCancelled { return }; let t = await Scheduler.shared.apply(snap, checkOn: on, checkMinutes: at); if !Task.isCancelled { trouble = t } }
+    }
+
+    func add(_ raw: String, tab: Kind) async {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }
+        if tab == .groceries { let n = addGroceries(WhenParser.groceries(text)); message = n == 0 ? L("Already on your list.", "Déjà sur ta liste.") : L("\(n) added.", n > 1 ? "\(n) ajoutés." : "1 ajouté."); return }
+        message = L("One moment…", "Un instant…")
+        let parts = await Splitter.split(text)
+        var said: [String] = [], bought = 0, plain = 0
+        for part in parts {
+            let p = WhenParser.parse(part)
+            if p.date == nil, !p.alarm, let buy = WhenParser.shopping(p.title) { bought += addGroceries(buy); continue }
+            let title = p.title.isEmpty ? (p.alarm ? L("Alarm", "Alarme") : part) : p.title
+            items.append(Item(text: title, date: p.date, alarm: p.alarm && p.date != nil, weekdays: p.weekdays))
+            if let d = p.date { said.append((p.alarm ? L("Alarm ", "Alarme ") : L("Reminder ", "Rappel ")) + when(d).lowercasedFirst) } else { plain += 1 }
+        }
+        if bought > 0 { said.append(L("\(bought) added to groceries", "\(bought) dans les courses")) }
+        if plain > 0, said.isEmpty { said.append(L("Added", "Ajouté")) }
+        message = said.joined(separator: ". ") + (said.isEmpty ? "" : ".")
+    }
+
+    private func addGroceries(_ a: [String]) -> Int {
+        let have = Set(items.filter { $0.kind == .groceries && !$0.done }.map { $0.text.lowercased() })
+        let new = a.filter { !have.contains($0.lowercased()) }
+        items += new.map { Item(text: $0, kind: .groceries) }; return new.count
+    }
+
+    func toggle(_ id: UUID) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        // A repeating item moves on to its next day instead of closing.
+        if !items[i].done, !items[i].weekdays.isEmpty, let d = items[i].date {
+            items[i].date = Store.next(d, items[i].weekdays); message = L("Done. Next: ", "Fait. Prochaine fois : ") + when(items[i].date!).lowercasedFirst; return
+        }
+        items[i].done.toggle(); items[i].doneAt = items[i].done ? Date() : nil
+    }
+    func later(_ id: UUID, by s: TimeInterval) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].date = Date().addingTimeInterval(s); items[i].alarm = false } }
+    func delete(_ id: UUID) { items.removeAll { $0.id == id } }
+
+    static func next(_ d: Date, _ days: [Int]) -> Date {
+        let c = Calendar.current, base = max(d, Date())
+        for n in 0...8 { if let x = c.date(byAdding: .day, value: n, to: base), days.contains(c.component(.weekday, from: x)), let y = c.date(bySettingHour: c.component(.hour, from: d), minute: c.component(.minute, from: d), second: 0, of: x), y > base { return y } }
+        return d
+    }
+
+    static var samples: [Item] {
+        let c = Calendar.current, t = c.startOfDay(for: Date())
+        func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { c.date(bySettingHour: h, minute: m, second: 0, of: c.date(byAdding: .day, value: d, to: t)!)! }
+        return [Item(text: L("Call the garage", "Appeler le garage"), date: at(-1, 17)), Item(text: L("Get up for a run", "Se lever pour courir"), date: at(1, 5, 50), alarm: true, weekdays: [3, 6]),
+                Item(text: L("Email the bank", "Écrire à la banque"), date: at(1, 10), note: L("Ask for the statement", "Demander le relevé")), Item(text: L("Sort the photos", "Trier les photos")),
+                Item(text: L("Rice", "Riz"), kind: .groceries), Item(text: L("Milk", "Lait"), kind: .groceries), Item(text: L("Yogurt", "Yaourt"), kind: .groceries), Item(text: L("Bread", "Pain"), kind: .groceries, done: true, doneAt: Date())]
+    }
+}
+
+extension String { var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() } }
+
+func dayText(_ d: Date) -> String {
+    let c = Calendar.current
+    if c.isDateInToday(d) { return L("Today", "Aujourd'hui") }; if c.isDateInTomorrow(d) { return L("Tomorrow", "Demain") }; if c.isDateInYesterday(d) { return L("Yesterday", "Hier") }
+    return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Locale(identifier: french ? "fr_BE" : "en_GB")))
+}
+func hour(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))) }
+func when(_ d: Date) -> String { dayText(d) + L(" at ", " à ") + hour(d) }

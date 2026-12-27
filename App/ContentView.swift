@@ -1,0 +1,179 @@
+import SwiftUI
+
+extension Color {
+    static let blueBand = Color(light: 0x2440E8, dark: 0x1C2C9C), greenBand = Color(light: 0x0E7040, dark: 0x0C4B2C)
+    static let blueInk = Color(light: 0x2440E8, dark: 0xA3B3FF), greenInk = Color(light: 0x0E7040, dark: 0x86D9AA)
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { t in let v = t.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) })
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var store: Store
+    @StateObject private var voice = Dictation()
+    @AppStorage("voiceLang") private var lang = french ? "fr-FR" : "en-GB"
+    @State private var tab: Kind = ProcessInfo.processInfo.arguments.contains("-groceries") ? .groceries : .todo
+    @State private var text = ""
+    @State private var busy = false
+    @State private var editing: Item?
+    @State private var settings = false
+    @State private var showDone = false
+    @FocusState private var typing: Bool
+    private var band: Color { tab == .todo ? .blueBand : .greenBand }
+    private var ink: Color { tab == .todo ? .blueInk : .greenInk }
+
+    var body: some View {
+        VStack(spacing: 0) { header; list }
+            .tint(ink).background(Color(.systemBackground))
+            .onChange(of: voice.text) { _, t in if !t.isEmpty { text = t } }
+            .onChange(of: voice.problem) { _, t in if !t.isEmpty { store.message = t } }
+            .sheet(item: $editing) { Editor(item: $0).environmentObject(store) }
+            .sheet(isPresented: $settings) { SettingsView(lang: $lang).environmentObject(store) }
+    }
+
+    private var open: [Item] { store.items.filter { $0.kind == tab && !$0.done } }
+    private var title: String {
+        if tab == .groceries { return open.isEmpty ? L("Nothing to buy", "Rien à acheter") : L("\(open.count) to buy", "\(open.count) à acheter") }
+        let late = open.filter { group($0) == 0 }.count, today = open.filter { group($0) == 1 }.count
+        if late > 0 { return L("\(late) late", "\(late) en retard") }
+        return today > 0 ? L("\(today) today", "\(today) aujourd'hui") : L("Nothing left today", "Plus rien aujourd'hui")
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: french ? "fr_BE" : "en_GB")))).font(.subheadline).opacity(0.9)
+                    Text(title).font(.largeTitle.bold()).minimumScaleFactor(0.7).lineLimit(1)
+                }
+                Spacer()
+                Button { settings = true } label: { Image(systemName: "gearshape.fill").font(.title3).frame(width: 44, height: 44) }.accessibilityLabel(L("Settings", "Réglages"))
+            }
+            HStack(spacing: 4) { tabButton(.todo, L("To do", "À faire")); tabButton(.groceries, L("Groceries", "Courses")) }.padding(4).background(.black.opacity(0.2), in: .rect(cornerRadius: 14))
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField("", text: $text, prompt: Text(voice.on ? L("Listening…", "Je t'écoute…") : tab == .todo ? L("Call the garage at 17:00", "Appeler le garage à 17h") : L("Milk, eggs, bread", "Lait, œufs, pain")).foregroundStyle(Color(light: 0x5D6070, dark: 0xA3A6B5)), axis: .vertical)
+                    .accessibilityLabel(L("Add something", "Ajouter quelque chose"))
+                    .lineLimit(1...5).focused($typing).submitLabel(.done).padding(.horizontal, 10).padding(.vertical, 13).foregroundStyle(Color(.label))
+                    .onChange(of: text) { _, t in if t.hasSuffix("\n") { text.removeLast(); add() } }
+                Button { typing = false; voice.toggle(language: lang) } label: { Image(systemName: voice.on ? "stop.fill" : "mic.fill").font(.title3).frame(width: 48, height: 48).foregroundStyle(voice.on ? .white : ink).background(voice.on ? Color.red : .clear, in: .rect(cornerRadius: 12)) }
+                    .accessibilityLabel(voice.on ? L("Stop dictation", "Arrêter la dictée") : L("Dictate", "Dicter"))
+                Button(action: add) { Image(systemName: "plus").font(.title3.bold()).frame(width: 48, height: 48).foregroundStyle(.white).background(band, in: .rect(cornerRadius: 12)) }.disabled(busy).accessibilityLabel(L("Add", "Ajouter"))
+            }.padding(5).background(Color(.systemBackground), in: .rect(cornerRadius: 17))
+            if !store.message.isEmpty { Text(store.message).font(.subheadline) }
+            if let t = store.trouble {
+                Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: { Label(t, systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading) }
+            }
+        }
+        .foregroundStyle(.white).padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16).background(band.ignoresSafeArea(edges: .top)).animation(.easeOut(duration: 0.2), value: tab)
+    }
+
+    private func tabButton(_ k: Kind, _ name: String) -> some View {
+        let n = store.items.filter { $0.kind == k && !$0.done }.count
+        return Button { tab = k; store.message = "" } label: { Text(name + (n > 0 ? "  \(n)" : "")).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 42).foregroundStyle(tab == k ? .black : .white).background(tab == k ? .white : .clear, in: .rect(cornerRadius: 11)) }
+            .accessibilityAddTraits(tab == k ? .isSelected : [])
+    }
+
+    private func add() {
+        voice.stop(); let t = text; guard !busy, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        text = ""; busy = true; Task { await store.add(t, tab: tab); busy = false }
+    }
+
+    private func group(_ i: Item) -> Int {
+        guard let d = i.date else { return 4 }; if d < Date() { return 0 }
+        return Calendar.current.isDateInToday(d) ? 1 : Calendar.current.isDateInTomorrow(d) ? 2 : 3
+    }
+
+    private var list: some View {
+        let names = [L("Late", "En retard"), L("Today", "Aujourd'hui"), L("Tomorrow", "Demain"), L("Later", "Plus tard"), L("Any time", "Sans date")]
+        let done = store.items.filter { $0.kind == tab && $0.done }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
+        return List {
+            if open.isEmpty { ContentUnavailableView(tab == .todo ? L("All clear", "Tout est fait") : L("Your list is empty", "Ta liste est vide"), systemImage: tab == .todo ? "checkmark.circle" : "basket", description: Text(L("Type or dictate above.", "Écris ou dicte au-dessus."))).listRowSeparator(.hidden) }
+            if tab == .groceries { ForEach(open) { row($0) } }
+            else { ForEach(0..<5, id: \.self) { g in
+                let a = open.filter { group($0) == g }.sorted { ($0.date ?? $0.created) < ($1.date ?? $1.created) }
+                if !a.isEmpty { Section { ForEach(a) { row($0) } } header: { Text(names[g]).font(.subheadline.bold()).foregroundStyle(g == 0 ? .red : .primary).textCase(nil) } }
+            } }
+            if !done.isEmpty {
+                Section { DisclosureGroup(isExpanded: $showDone) {
+                    ForEach(done) { row($0) }
+                    Button(tab == .todo ? L("Clear finished", "Effacer les terminés") : L("Empty the basket", "Vider le panier"), role: .destructive) { store.items.removeAll { $0.kind == tab && $0.done } }
+                } label: { Text((tab == .todo ? L("Done", "Terminé") : L("In the basket", "Dans le panier")) + "  \(done.count)").foregroundStyle(.secondary) } }
+            }
+        }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+    }
+
+    private func row(_ i: Item) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Button { withAnimation { store.toggle(i.id) } } label: { Image(systemName: i.done ? "checkmark.circle.fill" : "circle").font(.system(size: 27)).foregroundStyle(i.done ? ink : .secondary).frame(width: 36, height: 44) }
+                .buttonStyle(.plain).accessibilityLabel(i.text).accessibilityValue(i.done ? L("Done", "Fait") : L("Not done", "Pas fait"))
+            Button { editing = i } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(i.text).strikethrough(i.done).foregroundStyle(i.done ? .secondary : .primary).fontWeight(.medium)
+                    if let d = i.date, !i.done { HStack(spacing: 5) { Image(systemName: i.alarm ? "alarm.fill" : "bell").font(.footnote); Text(when(d) + (i.weekdays.isEmpty ? "" : L(", repeats", ", se répète"))) }.font(.subheadline).foregroundStyle(i.alarm ? AnyShapeStyle(ink) : AnyShapeStyle(.secondary)) }
+                    if !i.note.isEmpty { Text(i.note).font(.subheadline).foregroundStyle(.secondary) }
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+            }.buttonStyle(.plain)
+        }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
+        .listRowInsets(.init(top: 5, leading: 14, bottom: 5, trailing: 16))
+        .swipeActions { Button(L("Delete", "Supprimer"), role: .destructive) { store.delete(i.id) } }
+    }
+}
+
+struct Editor: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State var item: Item
+    @State private var remind: Bool
+    @State private var date: Date
+    init(item: Item) { _item = State(initialValue: item); _remind = State(initialValue: item.date != nil); _date = State(initialValue: item.date ?? Date().addingTimeInterval(3600)) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { TextField(L("What", "Quoi"), text: $item.text, axis: .vertical)
+                    Picker(L("List", "Liste"), selection: $item.kind) { Text(L("To do", "À faire")).tag(Kind.todo); Text(L("Groceries", "Courses")).tag(Kind.groceries) } }
+                Section {
+                    Toggle(L("Remind me", "Me le rappeler"), isOn: $remind)
+                    if remind {
+                        DatePicker(L("When", "Quand"), selection: $date).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB"))
+                        Button(L("Tomorrow at 9:00", "Demain à 9h")) { let c = Calendar.current; date = c.date(bySettingHour: 9, minute: 0, second: 0, of: c.date(byAdding: .day, value: 1, to: Date())!)! }
+                        Toggle(isOn: $item.alarm) { VStack(alignment: .leading) { Text(L("Ring like an alarm", "Sonner comme une alarme")); Text(L("Even on silent", "Même en silencieux")).font(.footnote).foregroundStyle(.secondary) } }
+                        if !item.weekdays.isEmpty { Button(L("Stop repeating", "Ne plus répéter")) { item.weekdays = [] } }
+                    }
+                } footer: { if remind { Text(date <= Date() ? L("This time has passed.", "Cette heure est passée.") : L("You're asked again after 30 minutes and 2 hours, until you tick it.", "On te redemande après 30 minutes puis 2 heures, tant que ce n'est pas coché.")) } }
+                Section { TextField(L("Note", "Note"), text: $item.note, axis: .vertical) }
+                Section { Button(L("Delete", "Supprimer"), role: .destructive) { store.delete(item.id); dismiss() } }
+            }
+            .navigationTitle(L("Edit", "Modifier")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "Annuler")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Save", "Enregistrer")) {
+                    var x = item; x.date = remind ? date : nil; x.alarm = remind && item.alarm; if !remind { x.weekdays = [] }
+                    if let n = store.items.firstIndex(where: { $0.id == x.id }) { store.items[n] = x }; dismiss()
+                }.disabled(item.text.trimmingCharacters(in: .whitespaces).isEmpty) }
+            }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @Binding var lang: String
+    @State private var result = ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(L("Daily check-in", "Question du jour"), isOn: $store.checkOn)
+                    if store.checkOn { DatePicker(L("Time", "Heure"), selection: Binding(get: { Calendar.current.date(bySettingHour: store.checkMinutes / 60, minute: store.checkMinutes % 60, second: 0, of: Date())! }, set: { let c = Calendar.current; store.checkMinutes = c.component(.hour, from: $0) * 60 + c.component(.minute, from: $0) }), displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB")) }
+                } footer: { Text(L("Asks about everything still unticked, every day until you tick it. If you don't open the app for a week, it stops.", "Te demande chaque jour où en est ce qui n'est pas coché. Si tu n'ouvres pas l'app pendant une semaine, ça s'arrête.")) }
+                Section { Picker(L("Dictation language", "Langue de la dictée"), selection: $lang) { Text("Français").tag("fr-FR"); Text("English").tag("en-GB"); Text("Nederlands").tag("nl-BE") } }
+                Section { Button(L("Test an alarm", "Tester une alarme")) { Task { result = await Scheduler.shared.testAlarm() } } } footer: { Text(result) }
+                Section { LabeledContent("Version", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ")") } footer: { Text(L("Your list stays on this iPhone.", "Ta liste reste sur cet iPhone.")) }
+            }
+            .navigationTitle(L("Settings", "Réglages")).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
+        }
+    }
+}

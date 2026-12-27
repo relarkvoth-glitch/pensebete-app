@@ -1,0 +1,113 @@
+import Foundation
+import SwiftUI
+import UserNotifications
+import AlarmKit
+
+nonisolated struct AlarmInfo: AlarmMetadata {}
+
+@MainActor final class Scheduler: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Scheduler()
+    private let center = UNUserNotificationCenter.current()
+
+    func start() {
+        center.delegate = self
+        let done = UNNotificationAction(identifier: "DONE", title: L("Done", "C'est fait")), later = UNNotificationAction(identifier: "LATER", title: L("In 1 hour", "Dans 1 heure"))
+        center.setNotificationCategories([UNNotificationCategory(identifier: "ITEM", actions: [done, later], intentIdentifiers: [])])
+    }
+
+    /// Returns a sentence for the person when something will not ring.
+    func apply(_ items: [Item], checkOn: Bool, checkMinutes: Int) async -> String? {
+        let open = items.filter { !$0.done }, now = Date()
+        var trouble: String?
+        let failed = await alarms(open.filter { $0.alarm && ($0.date ?? now) > now || $0.alarm && !$0.weekdays.isEmpty }, &trouble)
+        if Task.isCancelled { return nil }
+        guard !open.isEmpty else { center.removeAllPendingNotificationRequests(); return trouble }
+        let ok = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        if !ok { trouble = L("Notifications are off, so reminders won't appear.", "Les notifications sont coupées : les rappels ne s'afficheront pas.") }
+
+        var wanted: [(Date, String, String, String, UUID?)] = []
+        for i in open { if let d = i.date {
+            if !i.alarm || failed.contains(i.id) { wanted.append((d, "\(i.id).0", i.text, i.note, i.id)) }
+            let q = L("Did you do it?", "C'est fait ?")
+            wanted.append((d.addingTimeInterval(1800), "\(i.id).1", i.text, q, i.id)); wanted.append((d.addingTimeInterval(7200), "\(i.id).2", i.text, q, i.id))
+        } }
+        if checkOn {
+            let c = Calendar.current
+            for n in 0..<8 {
+                guard let day = c.date(byAdding: .day, value: n, to: now), let at = c.date(bySettingHour: checkMinutes / 60, minute: checkMinutes % 60, second: 0, of: day), at > now else { continue }
+                let due = open.filter { ($0.date ?? .distantPast) < at }
+                if let body = question(due) { wanted.append((at, "check.\(n)", L("Before you forget", "Avant d'oublier"), body, nil)) }
+            }
+        }
+        if Task.isCancelled { return nil }
+        center.removeAllPendingNotificationRequests()
+        // iOS keeps 64 at most: the soonest ones win.
+        for (at, id, title, body, item) in wanted.filter({ $0.0 > now }).sorted(by: { $0.0 < $1.0 }).prefix(60) {
+            let c = UNMutableNotificationContent(); c.title = title; c.body = body; c.sound = .default; c.threadIdentifier = item?.uuidString ?? "check"
+            if let item { c.categoryIdentifier = "ITEM"; c.userInfo = ["item": item.uuidString] }
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: at)
+            do { try await center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))) }
+            catch { trouble = L("A reminder could not be set: ", "Un rappel n'a pas pu être mis : ") + error.localizedDescription }
+        }
+        return trouble
+    }
+
+    private func question(_ open: [Item]) -> String? {
+        func list(_ a: [Item]) -> String { a.prefix(4).map(\.text).joined(separator: ", ") + (a.count > 4 ? L(" and \(a.count - 4) more", " et \(a.count - 4) de plus") : "") }
+        let buy = open.filter { $0.kind == .groceries }, todo = open.filter { $0.kind == .todo }
+        var s: [String] = []
+        if !buy.isEmpty { s.append(L("Did you get: ", "Tu as pris : ") + list(buy) + L("?", " ?")) }
+        if !todo.isEmpty { s.append(L("Still to do: ", "Encore à faire : ") + list(todo) + ".") }
+        return s.isEmpty ? nil : s.joined(separator: "\n")
+    }
+
+    // MARK: Alarms that ring
+
+    private var set: [String: String] { get { UserDefaults.standard.dictionary(forKey: "alarms") as? [String: String] ?? [:] } set { UserDefaults.standard.set(newValue, forKey: "alarms") } }
+
+    private func alarms(_ items: [Item], _ trouble: inout String?) async -> Set<UUID> {
+        let m = AlarmManager.shared; var known = set, failed = Set<UUID>()
+        let sign: (Item) -> String = { "\($0.text)|\($0.weekdays.isEmpty ? $0.date!.timeIntervalSince1970 : 0)|\(hour($0.date!))|\($0.weekdays)" }
+        for id in known.keys where !items.contains(where: { $0.id.uuidString == id }) { if let u = UUID(uuidString: id) { try? m.cancel(id: u) }; known[id] = nil }
+        set = known
+        for i in items where known[i.id.uuidString] != sign(i) {
+            do {
+                guard try await m.requestAuthorization() == .authorized else {
+                    trouble = L("Alarms are not allowed, so you'll get a notification instead.", "Les alarmes ne sont pas autorisées : tu auras une notification à la place."); failed.insert(i.id); continue }
+                try? m.cancel(id: i.id)
+                try await schedule(i.id, i.text, i.date!, i.weekdays); known[i.id.uuidString] = sign(i); set = known
+            } catch { trouble = L("An alarm could not be set: ", "Une alarme n'a pas pu être mise : ") + error.localizedDescription; failed.insert(i.id); known[i.id.uuidString] = nil; set = known }
+        }
+        return failed
+    }
+
+    private func schedule(_ id: UUID, _ title: String, _ date: Date, _ days: [Int]) async throws {
+        let names: [Locale.Weekday] = [.sunday, .monday, .tuesday, .wednesday, .thursday, .friday, .saturday], c = Calendar.current
+        let when: Alarm.Schedule = days.isEmpty ? .fixed(date)
+            : .relative(.init(time: .init(hour: c.component(.hour, from: date), minute: c.component(.minute, from: date)), repeats: .weekly(days.map { names[$0 - 1] })))
+        let stop = AlarmButton(text: LocalizedStringResource(stringLiteral: L("Stop", "Arrêter")), textColor: .white, systemImageName: "stop.circle")
+        let alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), stopButton: stop)
+        let look = AlarmAttributes<AlarmInfo>(presentation: AlarmPresentation(alert: alert), metadata: AlarmInfo(), tintColor: .blue)
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: AlarmManager.AlarmConfiguration<AlarmInfo>(schedule: when, attributes: look))
+    }
+
+    func testAlarm() async -> String {
+        do {
+            guard try await AlarmManager.shared.requestAuthorization() == .authorized else { return L("Alarms are not allowed. Turn them on in Settings.", "Les alarmes ne sont pas autorisées. Active-les dans Réglages.") }
+            try await schedule(UUID(), L("Test alarm", "Alarme de test"), Date().addingTimeInterval(60), [])
+            return L("It rings in 1 minute. Lock your iPhone and wait.", "Elle sonne dans 1 minute. Verrouille ton iPhone et attends.")
+        } catch { return L("Not set: ", "Pas mise : ") + error.localizedDescription }
+    }
+
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        guard let s = r.notification.request.content.userInfo["item"] as? String, let id = UUID(uuidString: s) else { return }
+        let action = r.actionIdentifier
+        await MainActor.run {
+            let store = Store.shared
+            guard let i = store.items.first(where: { $0.id == id }), !i.done else { return }
+            if action == "DONE" { store.toggle(id) } else if action == "LATER" { if i.weekdays.isEmpty { store.later(id, by: 3600) } else { store.items.append(Item(text: i.text, date: Date().addingTimeInterval(3600))) } }
+        }
+        try? await Task.sleep(for: .seconds(2))   // leave time to save and reschedule in the background
+    }
+}

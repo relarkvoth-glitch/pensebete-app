@@ -1,0 +1,178 @@
+import Foundation
+
+/// Reads the day and time in a short French or English note. No network, no AI.
+struct ParsedNote: Equatable {
+    var title: String
+    var date: Date?
+    var alarm = false
+    var weekdays: [Int] = []   // 1 = Sunday ... 7 = Saturday, for repeating alarms
+}
+
+enum WhenParser {
+    static let dayNames: [(String, Int)] = [
+        ("dimanche|sunday", 1), ("lundi|monday", 2), ("mardi|tuesday", 3), ("mercredi|wednesday", 4),
+        ("jeudi|thursday", 5), ("vendredi|friday", 6), ("samedi|saturday", 7)]
+    static let months: [(String, Int)] = [
+        ("janvier|january", 1), ("f[ée]vrier|february", 2), ("mars|march", 3), ("avril|april", 4), ("mai|may", 5), ("juin|june", 6),
+        ("juillet|july", 7), ("ao[uû]t|august", 8), ("septembre|september", 9), ("octobre|october", 10), ("novembre|november", 11), ("d[ée]cembre|december", 12)]
+    static let B = "(?<![\\p{L}\\p{N}])", E = "(?![\\p{L}\\p{N}])"
+
+    static func parse(_ raw: String, now: Date = Date(), calendar cal: Calendar = .current) -> ParsedNote {
+        var s = raw.replacingOccurrences(of: "’", with: "'")
+
+        /// Finds a pattern, removes it from the text and returns its groups.
+        func take(_ p: String, remove: Bool = true) -> [String]? {
+            guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) else { return nil }
+            let ns = s as NSString
+            guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            let g = (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
+            if remove { s = ns.replacingCharacters(in: m.range, with: " ") }
+            return g
+        }
+
+        let isWake = take("\(B)(?:r[ée]veil\\p{L}*|wake|me lever|get up)\(E)", remove: false) != nil
+        let alarm = isWake || take("\(B)(?:alarmes?|alarms?|sonner?)\(E)", remove: false) != nil
+        _ = take("\(B)(?:(?:mets|met|mettre|ajoute|cr[ée]e|programme)(?:[- ]moi)? une alarme|(?:set|create|add) (?:me )?an alarm)\(E)(?:\\s+(?:pour|for)\(E)(?=\\s+(?:\\p{L}|$)))?")
+
+        var out = ParsedNote(title: "", date: nil, alarm: alarm)
+        let start = cal.startOfDay(for: now)
+        func addDays(_ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: start)! }
+
+        // In 20 minutes / dans 1h30
+        if let g = take("\(B)(?:dans|in)\\s+(\\d+)\\s*h\\s*(\\d{2})\(E)") {
+            out.date = now.addingTimeInterval(Double(Int(g[1])! * 3600 + Int(g[2])! * 60))
+        } else if take("\(B)(?:dans une demi[- ]heure|in half an hour)\(E)") != nil {
+            out.date = now.addingTimeInterval(1800)
+        } else if let g = take("\(B)(?:dans|in)\\s+(\\d+|une?|an?|one|two|deux|trois|three|cinq|five|dix|ten)\\s*(minutes?|mins?|heures?|hours?|h|jours?|days?|semaines?|weeks?)\(E)") {
+            let words = ["un": 1, "une": 1, "a": 1, "an": 1, "one": 1, "two": 2, "deux": 2, "trois": 3, "three": 3, "cinq": 5, "five": 5, "dix": 10, "ten": 10]
+            let n = Int(g[1]) ?? words[g[1].lowercased()] ?? 1, u = g[2].lowercased()
+            if u.hasPrefix("m") { out.date = now.addingTimeInterval(Double(n * 60)) }
+            else if u.hasPrefix("h") { out.date = now.addingTimeInterval(Double(n * 3600)) }
+            else { out.date = cal.date(bySettingHour: 9, minute: 0, second: 0, of: addDays(u.hasPrefix("s") || u.hasPrefix("w") ? n * 7 : n)) }
+        }
+        if out.date != nil { out.title = clean(s); return out }
+
+        // Every Monday and Thursday
+        let anyDay = dayNames.map { $0.0 }.joined(separator: "|")
+        if let g = take("\(B)(?:tous les|chaque|every)\\s+((?:(?:\(anyDay))s?(?:\\s*,\\s*|\\s+(?:et|and)\\s+(?:les\\s+)?)?)+)\(E)") {
+            for (p, n) in dayNames where g[1].range(of: p, options: [.regularExpression, .caseInsensitive]) != nil { out.weekdays.append(n) }
+        } else if take("\(B)(?:tous les jours|chaque jour|every ?day)\(E)") != nil { out.weekdays = Array(1...7) }
+
+        // Day
+        var day: Date?, part = "", weekday: Int?
+        if take("\(B)(?:apr[èe]s[- ]demain|(?:the )?day after tomorrow)\(E)") != nil { day = addDays(2) }
+        else if take("\(B)(?:demain|tomorrow)\(E)") != nil { day = addDays(1) }
+        else if take("\(B)(?:aujourd'hui|today)\(E)") != nil { day = start }
+        else if take("\(B)(?:ce soir|tonight|this evening)\(E)") != nil { day = start; part = "pm19" }
+        else if take("\(B)(?:cet apr[èe]s[- ]midi|this afternoon)\(E)") != nil { day = start; part = "pm14" }
+        else if take("\(B)(?:ce matin|this morning)\(E)") != nil { day = start; part = "am" }
+        if day == nil && out.weekdays.isEmpty {
+            for (p, n) in dayNames where take("\(B)(?:(?:on|ce|le|this|next)\\s+)?(?:\(p))(?:\\s+prochain)?\(E)") != nil {
+                weekday = n; let d = (n - cal.component(.weekday, from: now) + 7) % 7; day = addDays(d); break
+            }
+            for (p, n) in months {
+                let g = take("\(B)(?:le\\s+|on\\s+)?(\\d{1,2})(?:er|st|nd|rd|th)?\\s+(?:of\\s+)?(?:\(p))\(E)") ?? take("\(B)(?:on\\s+)?(?:\(p))\\s+(\\d{1,2})(?:st|nd|rd|th)?\(E)")
+                if let g, let d = Int(g[1]), (1...31).contains(d) {
+                    weekday = nil
+                    var c = DateComponents(year: cal.component(.year, from: now), month: n, day: d)
+                    if let x = cal.date(from: c), x < start { c.year! += 1 }
+                    day = cal.date(from: c); break
+                }
+            }
+            if day == nil, let g = take("\(B)(?:le\\s+|on\\s+)?(\\d{1,2})/(\\d{1,2})\(E)"), let d = Int(g[1]), let m = Int(g[2]), (1...31).contains(d), (1...12).contains(m) {
+                var c = DateComponents(year: cal.component(.year, from: now), month: m, day: d)
+                if let x = cal.date(from: c), x < start { c.year! += 1 }
+                day = cal.date(from: c)
+            }
+        }
+        if part.isEmpty {
+            if take("\(B)(?:l'|in the |cet )?(?:apr[èe]s[- ]midi|afternoon)\(E)") != nil { part = "pm14" }
+            else if take("\(B)(?:du |le |au |in the )?(?:soir|evening)\(E)") != nil { part = "pm19" }
+            else if take("\(B)(?:du |le |au |in the )?(?:matin|morning)\(E)") != nil { part = "am" }
+        }
+
+        // Time
+        var h: Int?, mi = 0, before = false
+        let lead = "(?:(avant|before|by|d'ici)\\s+|(?:à|a|at|vers|pour|around|for|from|dès)\\s+)?"
+        let isB: (String) -> Bool = { !$0.isEmpty }
+        if let g = take("\(B)\(lead)(\\d{1,2})(?:[:.](\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)\(E)"), let x = Int(g[2]), (1...12).contains(x) {
+            before = isB(g[1]); mi = Int(g[3]) ?? 0; h = x % 12 + (g[4].lowercased().hasPrefix("p") ? 12 : 0)
+        } else if let g = take("\(B)\(lead)(\\d{1,2})\\s*(?:h|:|heures?)\\s*([0-5]\\d)?\(E)"), let x = Int(g[2]), x < 24 {
+            before = isB(g[1]); mi = Int(g[3]) ?? 0; h = x
+            if part.hasPrefix("pm"), x < 12 { h = x + 12 }
+        } else if let g = take("\(B)\(lead)(midi|noon|minuit|midnight)\(E)") {
+            before = isB(g[1]); h = g[2].lowercased().hasPrefix("mid") && g[2].count > 4 || g[2].lowercased() == "minuit" ? 0 : 12
+            if h == 0 { day = cal.date(byAdding: .day, value: 1, to: day ?? start) }
+        } else if let g = take("\(B)(?:(avant|before|by)|à|at)\\s+(\\d{1,2})(?:\\s*o'clock)?\(E)"), let x = Int(g[2]), x < 24 {
+            before = isB(g[1]); h = x
+            if part.hasPrefix("pm"), x < 12 { h = x + 12 }
+            else if part.isEmpty, !alarm, (1...7).contains(x) { h = x + 12 }   // "at 5" means the afternoon
+        }
+
+        if !out.weekdays.isEmpty {
+            let hh = h ?? (part == "pm19" ? 19 : part == "pm14" ? 14 : 9)
+            for n in 0...7 {
+                let d = addDays(n)
+                if out.weekdays.contains(cal.component(.weekday, from: d)), let x = cal.date(bySettingHour: hh, minute: mi, second: 0, of: d), x > now { out.date = x; break }
+            }
+        } else if let h {
+            var d = cal.date(bySettingHour: h, minute: mi, second: 0, of: day ?? start)!
+            if d <= now {
+                if day == nil { d = cal.date(byAdding: .day, value: 1, to: d)! }
+                else if weekday != nil { d = cal.date(byAdding: .day, value: 7, to: d)! }
+            }
+            if before { let e = d.addingTimeInterval(-1800); d = e > now ? e : now.addingTimeInterval(120) }
+            out.date = d > now ? d : nil
+        } else if var d = day {
+            if weekday != nil, d == start { d = addDays(7) }
+            let hh = part == "pm19" ? 19 : part == "pm14" ? 14 : 9
+            let x = cal.date(bySettingHour: hh, minute: 0, second: 0, of: d)!
+            out.date = x > now ? x : now.addingTimeInterval(3600)
+        }
+        out.title = clean(s)
+        return out
+    }
+
+    static func clean(_ text: String) -> String {
+        var s = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        let lead = "^[\\s,.;:!-]*(?:(?:et|and|puis|then)\\s+)?(?:(?:s'il te pla[iî]t|please|stp)[\\s,]*)?(?:(?:n'oublie(?:r|z)? pas|ne pas oublier|pense[rz]?|rappelle[- ]moi|souviens[- ]toi|je dois|j'ai besoin|il faut(?: que je)?|(?:do not|don't) forget|remember(?: that)?|remind me(?: that)?|i (?:need|have|want)|i must|i should)(?:\\s+(?:de|d'|à|to)(?=\\s|\\p{L}))?\\s*(?:i (?:need|have) to\\s+)?)"
+        for _ in 0..<2 { s = s.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive]) }
+        s = s.replacingOccurrences(of: "^d'", with: "", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "\\s+(?:à|at|le|on|pour|for|avant|before|et|and|de|to)\\s*$", with: "", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "\\s+([,.;])", with: "$1", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:!-"))
+        s = s.replacingOccurrences(of: "^(?:pour|for)\\s+", with: "", options: [.regularExpression, .caseInsensitive])
+        return s.isEmpty ? s : s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    static let verbs = "acheter|ach[èe]te|appeler|appelle|envoyer|envoie|[ée]crire|payer|prendre|aller|chercher|r[ée]server|passer|faire|mets|mettre|n'oublie|rappelle|buy|call|email|e-mail|send|write|pay|book|pick|go|get|set|remind|remember|don't|do not"
+
+    /// Cuts one spoken sentence into separate tasks, when a new verb starts.
+    static func clauses(_ text: String) -> [String] {
+        let t = text.replacingOccurrences(of: "’", with: "'")
+        let strong = "(?:\\s*[;\\n]\\s*|\\.\\s+|\\s*,\\s*(?:(?:et|and|puis|ensuite|then)\\s+)?|\\s+(?:et|and|puis|ensuite|then)\\s+)(?:(?:aussi|also)\\s+)?(?=(?:\(verbs))\(E))|\\s*[;\\n]\\s*|\\.\\s+(?=\\p{Lu})"
+        guard let re = try? NSRegularExpression(pattern: strong, options: [.caseInsensitive]) else { return [t] }
+        let ns = t as NSString; var out: [String] = [], at = 0
+        for m in re.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+            out.append(ns.substring(with: NSRange(location: at, length: m.range.location - at))); at = m.range.location + m.range.length
+        }
+        out.append(ns.substring(from: at))
+        return out.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// "Acheter du lait et du riz" gives the things to buy, or nil when it is not shopping.
+    static func shopping(_ title: String) -> [String]? {
+        guard let r = title.range(of: "^(?:acheter|ach[èe]te|buy)\\s+", options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let a = groceries(String(title[r.upperBound...])); return a.isEmpty ? nil : a
+    }
+
+    static func groceries(_ text: String) -> [String] {
+        var t = text.replacingOccurrences(of: "’", with: "'")
+        t = clean(t).replacingOccurrences(of: "^(?:acheter|ach[èe]te|buy|get)\\s+", with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: "\\s*(?:[,;\\n]|\\s(?:et|and)\\s)\\s*", with: "\u{1}", options: [.regularExpression, .caseInsensitive])
+        return t.components(separatedBy: "\u{1}").map {
+            let x = $0.trimmingCharacters(in: CharacterSet(charactersIn: " .,;"))
+                .replacingOccurrences(of: "^(?:et |and )?(?:(?:du|de la|des|le|la|les|some|the)\\s+|(?:de )?l')", with: "", options: [.regularExpression, .caseInsensitive])
+            return x.isEmpty ? x : x.prefix(1).uppercased() + x.dropFirst()
+        }.filter { !$0.isEmpty }
+    }
+}

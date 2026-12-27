@@ -1,0 +1,22 @@
+name: PenseBete
+options: { bundleIdPrefix: com.relarkvoth, deploymentTarget: { iOS: "26.0" } }
+settings: { base: { SWIFT_VERSION: "5.0", CURRENT_PROJECT_VERSION: "1", MARKETING_VERSION: "1.0", TARGETED_DEVICE_FAMILY: "1", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon } }
+targets:
+  PenseBete:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.relarkvoth.pensebete } }
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Pense-bête
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, fr]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSAlarmKitUsageDescription: Pour faire sonner les alarmes que tu demandes. / To ring the alarms you ask for.
+        NSMicrophoneUsageDescription: Pour dicter tes rappels. / To dictate your reminders.
+        NSSpeechRecognitionUsageDescription: Pour transformer ta voix en texte. / To turn your voice into text.
