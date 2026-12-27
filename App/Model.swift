@@ -29,6 +29,9 @@ struct Item: Identifiable, Codable, Equatable {
 @MainActor final class Store: ObservableObject {
     static let shared = Store()
     @Published var items: [Item] = [] { didSet { if oldValue != items { save(); sync() } } }
+    @Published var places: [Place] = [] { didSet { if oldValue != places { save(); sync() } } }
+    @Published var backedUp = UserDefaults.standard.object(forKey: "backedUp") as? Date { didSet { UserDefaults.standard.set(backedUp, forKey: "backedUp") } }
+    @Published var backupProblem: String?
     @Published var message = ""
     @Published var trouble: String?
     @AppStorage("checkOn") var checkOn = true { didSet { sync() } }
@@ -37,7 +40,7 @@ struct Item: Identifiable, Codable, Equatable {
     @AppStorage("snooze") var snooze = 10 { didSet { sync() } }
 
     private let file = URL.documentsDirectory.appending(path: "items.json")
-    private var loading = true, job: Task<Void, Never>?
+    private var loading = true, job: Task<Void, Never>?, copying: Task<Void, Never>?
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
 
     init() {
@@ -45,20 +48,43 @@ struct Item: Identifiable, Codable, Equatable {
             if let a = try? JSONDecoder().decode([Item].self, from: d) { items = a }
             else { try? FileManager.default.copyItem(at: file, to: URL.documentsDirectory.appending(path: "items-backup-\(Int(Date().timeIntervalSince1970)).json")) }
         }
+        if !demo, let d = UserDefaults.standard.data(forKey: "places"), let p = try? JSONDecoder().decode([Place].self, from: d) { places = p }
         loading = false
+    }
+
+    var saved: Saved { Saved(items: items, places: places) }
+
+    /// Adds what is missing and leaves the rest alone.
+    func merge(_ s: Saved) -> Int {
+        let have = Set(items.map(\.id)), new = s.items.filter { !have.contains($0.id) }, spots = Set(places.map(\.id)), more = (s.places ?? []).filter { !spots.contains($0.id) }
+        if !new.isEmpty { items += new }; if !more.isEmpty { places += more }
+        return new.count
+    }
+
+    func backupNow(after s: Double = 0) {
+        guard Backup.chosen, !demo else { return }
+        copying?.cancel()
+        copying = Task {
+            if s > 0 { try? await Task.sleep(for: .seconds(s)) }
+            if Task.isCancelled { return }
+            let snap = saved
+            do { try await Task.detached { try Backup.write(snap) }.value; backedUp = Date(); backupProblem = nil }
+            catch { backupProblem = L("The last copy failed. Choose the folder again. ", "La dernière copie a échoué. Choisis de nouveau le dossier. ") + error.localizedDescription }
+        }
     }
 
     private func save() {
         guard !loading, !demo else { return }
-        do { try JSONEncoder().encode(items).write(to: file, options: .atomic) } catch { message = L("That didn't save: ", "Pas enregistré : ") + error.localizedDescription }
+        do { try JSONEncoder().encode(items).write(to: file, options: .atomic); UserDefaults.standard.set(try JSONEncoder().encode(places), forKey: "places") } catch { message = L("That didn't save: ", "Pas enregistré : ") + error.localizedDescription }
+        backupNow(after: 2)
     }
 
     /// Rebuilds every notification and alarm from the list, one run at a time.
     func sync() {
         guard !loading, !demo else { return }
         let previous = job; previous?.cancel()
-        let snap = items, on = checkOn, at = checkMinutes
-        job = Task { _ = await previous?.value; if Task.isCancelled { return }; let t = await Scheduler.shared.apply(snap, checkOn: on, checkMinutes: at); if !Task.isCancelled { trouble = t } }
+        let snap = items, on = checkOn, at = checkMinutes, spots = places
+        job = Task { _ = await previous?.value; if Task.isCancelled { return }; let t = await Scheduler.shared.apply(snap, checkOn: on, checkMinutes: at, places: spots); if !Task.isCancelled { trouble = t } }
     }
 
     /// Waits until the reminders are really set, for Siri.

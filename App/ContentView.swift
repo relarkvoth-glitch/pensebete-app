@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var editing: Item?
     @State private var settings = false
     @State private var writing: Item?
+    @State private var page = 0
     @State private var showDone = false
     @FocusState private var typing: Bool
     private var band: Color { tab == .todo ? .blueBand : .greenBand }
@@ -30,8 +31,9 @@ struct ContentView: View {
             .onChange(of: voice.text) { _, t in if !t.isEmpty { text = t } }
             .onChange(of: voice.problem) { _, t in if !t.isEmpty { store.message = t } }
             .sheet(item: $editing) { Editor(item: $0).environmentObject(store) }
+            .sheet(isPresented: Binding(get: { page > 0 }, set: { if !$0 { page = 0 } })) { NavigationStack { if page == 1 { BackupView() } else { PlacesView() } }.environmentObject(store) }
             .sheet(item: $writing) { MailView(item: $0).environmentObject(store) }
-            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.alarm } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true } } }
+            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.alarm } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true }; if a.contains("-backup") || a.contains("-places") { page = a.contains("-backup") ? 1 : 2 } } }
             .sheet(isPresented: $settings) { SettingsView(lang: $lang).environmentObject(store) }
     }
 
@@ -185,6 +187,10 @@ struct SettingsView: View {
                     Toggle(L("Daily check-in", "Question du jour"), isOn: $store.checkOn)
                     if store.checkOn { DatePicker(L("Time", "Heure"), selection: Binding(get: { Calendar.current.date(bySettingHour: store.checkMinutes / 60, minute: store.checkMinutes % 60, second: 0, of: Date())! }, set: { let c = Calendar.current; store.checkMinutes = c.component(.hour, from: $0) * 60 + c.component(.minute, from: $0) }), displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB")) }
                 } footer: { Text(L("Asks about everything still unticked, every day until you tick it. If you don't open the app for a week, it stops.", "Te demande chaque jour où en est ce qui n'est pas coché. Si tu n'ouvres pas l'app pendant une semaine, ça s'arrête.")) }
+                Section {
+                    NavigationLink { BackupView().environmentObject(store) } label: { LabeledContent(L("Backup", "Sauvegarde"), value: !Backup.chosen ? L("Off", "Non") : store.backupProblem == nil ? L("On", "Oui") : L("Problem", "Problème")) }
+                    NavigationLink { PlacesView().environmentObject(store) } label: { LabeledContent(L("Shops", "Magasins"), value: store.places.isEmpty ? L("None", "Aucun") : "\(store.places.count)") }
+                }
                 Section { Picker(L("Alarms ring again after", "Les alarmes resonnent après"), selection: $store.snooze) { ForEach([5, 10, 15], id: \.self) { Text("\($0) min").tag($0) }; Text(L("Never", "Jamais")).tag(0) } }
                 Section { TextField(L("Your name, to sign emails", "Ton nom, pour signer les e-mails"), text: $name).textContentType(.name) }
                 Section { Picker(L("Dictation language", "Langue de la dictée"), selection: $lang) { Text("Français").tag("fr-FR"); Text("English").tag("en-GB"); Text("Nederlands").tag("nl-BE") } }

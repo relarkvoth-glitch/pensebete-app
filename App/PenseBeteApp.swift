@@ -7,7 +7,7 @@ import AppIntents
     init() { Scheduler.shared.start() }
     var body: some Scene {
         WindowGroup { ContentView().environmentObject(store) }
-            .onChange(of: phase) { _, p in if p == .active { store.sync() } }
+            .onChange(of: phase) { _, p in if p == .active { store.sync(); store.backupNow(after: 1) } }
     }
 }
 

@@ -3,6 +3,7 @@ import SwiftUI
 import UserNotifications
 import AlarmKit
 import AppIntents
+import CoreLocation
 
 nonisolated struct AlarmInfo: AlarmMetadata {}
 
@@ -34,7 +35,7 @@ struct SnoozeIntent: LiveActivityIntent {
     }
 
     /// Returns a sentence for the person when something will not ring.
-    func apply(_ items: [Item], checkOn: Bool, checkMinutes: Int) async -> String? {
+    func apply(_ items: [Item], checkOn: Bool, checkMinutes: Int, places: [Place]) async -> String? {
         let open = items.filter { !$0.done }, now = Date()
         var trouble: String?
         let failed = await alarms(open.filter { $0.alarm && ($0.date ?? now) > now || $0.alarm && !$0.weekdays.isEmpty }, &trouble)
@@ -62,12 +63,22 @@ struct SnoozeIntent: LiveActivityIntent {
         if Task.isCancelled { return nil }
         center.removeAllPendingNotificationRequests()
         // iOS keeps 64 at most: the soonest ones win.
-        for (at, id, title, body, item) in wanted.filter({ $0.0 > now }).sorted(by: { $0.0 < $1.0 }).prefix(60) {
+        for (at, id, title, body, item) in wanted.filter({ $0.0 > now }).sorted(by: { $0.0 < $1.0 }).prefix(62 - min(places.count, 15)) {
             let c = UNMutableNotificationContent(); c.title = title; c.body = body; c.sound = .default; c.threadIdentifier = item?.uuidString ?? "check"
             if let item { c.categoryIdentifier = "ITEM"; c.userInfo = ["item": item.uuidString] }
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: at)
             do { try await center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))) }
             catch { trouble = L("A reminder could not be set: ", "Un rappel n'a pas pu être mis : ") + error.localizedDescription }
+        }
+        let buy = open.filter { $0.kind == .groceries }
+        if !places.isEmpty, !buy.isEmpty {
+            if !Locator.allowed { trouble = trouble ?? L("Your location is off, so shop reminders won't appear.", "Ta position est coupée : pas de rappel au magasin.") }
+            else { for p in places.prefix(15) {
+                let c = UNMutableNotificationContent(); c.title = p.name; c.sound = .default; c.threadIdentifier = "check"
+                c.body = L("Don't forget: ", "N'oublie pas : ") + buy.prefix(6).map(\.text).joined(separator: ", ") + (buy.count > 6 ? L(" and \(buy.count - 6) more", " et \(buy.count - 6) de plus") : "") + "."
+                let r = CLCircularRegion(center: .init(latitude: p.latitude, longitude: p.longitude), radius: 150, identifier: p.id.uuidString); r.notifyOnEntry = true; r.notifyOnExit = false
+                do { try await center.add(UNNotificationRequest(identifier: "place.\(p.id)", content: c, trigger: UNLocationNotificationTrigger(region: r, repeats: true))) } catch { trouble = trouble ?? error.localizedDescription }
+            } }
         }
         return trouble
     }
