@@ -35,6 +35,7 @@ h("acheter du café la prochaine fois que je vais au magasin", "Acheter du café
 h("quand je vais au magasin acheter des piles", "Acheter des piles", true)
 h("je dois acheter des piles quand j'irai faire les courses", "Acheter des piles", true)
 h("acheter des piles pour le jour où j'y vais", "Acheter des piles", true)
+h("acheter du café la prochaine fois que je vais faire les courses", "Acheter du café", true)
 h("trier les photos, pas pressé", "Trier les photos", true)
 h("un jour repeindre le garage", "Repeindre le garage", true)
 h("buy batteries next time I go to the shop", "Buy batteries", true)

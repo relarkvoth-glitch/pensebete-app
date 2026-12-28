@@ -18,9 +18,9 @@ enum WhenParser {
         ("juillet|july", 7), ("ao[uû]t|august", 8), ("septembre|september", 9), ("octobre|october", 10), ("novembre|november", 11), ("d[ée]cembre|december", 12)]
     static let B = "(?<![\\p{L}\\p{N}])", E = "(?![\\p{L}\\p{N}])"
 
-    static let generic = "(?:(?:mais )?(?:ce n'est |c'est |it's )?(?:pas|rien d'|not|no) ?(?:press[ée]e?|urgente?|urgent|rush)|sans urgence|un jour(?!\\s+(?:de|f[ée]ri[ée]|off|sur|par|ou))|someday|one day(?!\\s+(?:of|off|pass)))"
+    static let generic = "(?:(?:mais )?(?:ce n'est |c'est |it's )?(?:pas|rien d'|not|no) ?(?:press[ée]e?|urgente?|urgent|rush)|sans urgence|(?<!dans )(?<!en )(?<!ici )un jour(?!\\s+(?:de|f[ée]ri[ée]|off|sur|par|ou))|someday|one day(?!\\s+(?:of|off|pass)))"
     static let going = "(?:(?:pour |à )?la prochaine fois(?:\\s+(?:que|qu')\\s*(?:je|j'|on)TAIL)?|(?:quand|lorsque|d[èe]s que|le jour o[ùu])\\s+(?:je|j'|on)\\s*(?:y\\s+)?(?:vais|irai|passe|passerai|serai|suis|va|ira|retourne|retournerai)TAIL|(?:for )?next time(?:\\s+(?:i|we)\\s+TAIL)?|when(?:ever)?\\s+(?:i|we)(?:'m|\\s+(?:go|am|get|are))TAIL)"
-        .replacingOccurrences(of: "TAIL", with: "\\b[^,.;]*?(?=\\s+(?:\\(V)|je dois|il faut|n'oublie)(?![\\p{L}])|\\s*[,.;]|\\s*$)".replacingOccurrences(of: "\\(V)", with: verbs))
+        .replacingOccurrences(of: "TAIL", with: "\\b(?:(?:\\s*\\p{L}+)?\\s+faire\\s+(?:les|des|mes)\\s+courses|[^,.;]*?(?=\\s+(?:\\(V)|je dois|il faut|n'oublie)(?![\\p{L}])|\\s*[,.;]|\\s*$))".replacingOccurrences(of: "\\(V)", with: verbs))
 
     /// Takes "no hurry" words out of a note. A condition other than shopping stays in the text.
     static func hurry(_ text: String) -> (text: String, someday: Bool) {
