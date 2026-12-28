@@ -44,7 +44,7 @@ struct ContentView: View {
 
     private var open: [Item] { store.items.filter { $0.kind == tab && !$0.done } }
     private var title: String {
-        if tab == .groceries { return open.isEmpty ? L("Nothing to buy", "Rien à acheter") : L("\(open.count) to buy", "\(open.count) à acheter") }
+        if tab == .groceries { let n = open.filter { !$0.calm }.count; return n == 0 ? L("Nothing to buy", "Rien à acheter") : L("\(n) to buy", "\(n) à acheter") }
         let late = open.filter { group($0) == 0 }.count, today = open.filter { group($0) == 1 }.count
         if late > 0 { return L("\(late) late", "\(late) en retard") }
         return today > 0 ? L("\(today) today", "\(today) aujourd'hui") : L("Nothing left today", "Plus rien aujourd'hui")
@@ -79,7 +79,7 @@ struct ContentView: View {
     }
 
     private func tabButton(_ k: Kind, _ name: String) -> some View {
-        let n = store.items.filter { $0.kind == k && !$0.done }.count
+        let n = store.items.filter { $0.kind == k && !$0.done && !$0.calm }.count
         return Button { tab = k; store.message = "" } label: { Text(name + (n > 0 ? "  \(n)" : "")).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 42).foregroundStyle(tab == k ? .black : .white).background(tab == k ? .white : .clear, in: .rect(cornerRadius: 11)) }
             .accessibilityAddTraits(tab == k ? .isSelected : [])
     }
@@ -90,17 +90,24 @@ struct ContentView: View {
     }
 
     private func group(_ i: Item) -> Int {
-        guard let d = i.date else { return 4 }; if d < Date() { return 0 }
+        guard let d = i.date else { return i.calm ? 5 : 4 }; if d < Date() { return 0 }
         return Calendar.current.isDateInToday(d) ? 1 : Calendar.current.isDateInTomorrow(d) ? 2 : 3
     }
 
     private var list: some View {
-        let names = [L("Late", "En retard"), L("Today", "Aujourd'hui"), L("Tomorrow", "Demain"), L("Later", "Plus tard"), L("Any time", "Sans date")]
+        let names = [L("Late", "En retard"), L("Today", "Aujourd'hui"), L("Tomorrow", "Demain"), L("Later", "Plus tard"), L("Any time", "Sans date"), L("No hurry", "Pas pressé")]
         let done = store.items.filter { $0.kind == tab && $0.done }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
         return List {
             if open.isEmpty { ContentUnavailableView(tab == .todo ? L("All clear", "Tout est fait") : L("Your list is empty", "Ta liste est vide"), systemImage: tab == .todo ? "checkmark.circle" : "basket", description: Text(L("Type or dictate above.", "Écris ou dicte au-dessus."))).listRowSeparator(.hidden) }
-            if tab == .groceries { ForEach(open) { row($0) } }
-            else { ForEach(0..<5, id: \.self) { g in
+            if tab == .groceries {
+                ForEach(open.filter { !$0.calm }) { row($0) }
+                let next = open.filter(\.calm)
+                if !next.isEmpty { Section { ForEach(next) { row($0) } } header: { HStack {
+                    Text(L("For next time", "Pour la prochaine fois")).font(.subheadline.bold()).foregroundStyle(.primary); Spacer()
+                    Button(L("I'm going today", "J'y vais aujourd'hui")) { withAnimation { store.goShopping() } }.font(.subheadline.weight(.semibold)).foregroundStyle(ink).buttonStyle(.borderless).frame(minHeight: 36)
+                }.textCase(nil) } }
+            }
+            else { ForEach(0..<6, id: \.self) { g in
                 let a = open.filter { group($0) == g }.sorted { ($0.date ?? $0.created) < ($1.date ?? $1.created) }
                 if !a.isEmpty { Section { ForEach(a) { row($0) } } header: { Text(names[g]).font(.subheadline.bold()).foregroundStyle(g == 0 ? .red : .primary).textCase(nil) } }
             } }
@@ -128,6 +135,7 @@ struct ContentView: View {
         }
         .alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
         .listRowInsets(.init(top: 5, leading: 14, bottom: 5, trailing: 16))
+        .swipeActions(edge: .leading) { if !i.done { Button(i.calm ? L("Now", "Maintenant") : L("No hurry", "Pas pressé")) { withAnimation { store.setCalm(i.id, !i.calm) } }.tint(i.calm ? .blue : .gray) } }
         .swipeActions { Button(L("Delete", "Supprimer"), role: .destructive) { store.delete(i.id) } }
     }
 }
@@ -146,6 +154,7 @@ struct Editor: View {
                     Picker(L("List", "Liste"), selection: $item.kind) { Text(L("To do", "À faire")).tag(Kind.todo); Text(L("Groceries", "Courses")).tag(Kind.groceries) } }
                 Section {
                     Toggle(L("Remind me", "Me le rappeler"), isOn: $remind)
+                    if !remind { Toggle(isOn: Binding(get: { item.someday == true }, set: { item.someday = $0 ? true : nil })) { VStack(alignment: .leading) { Text(L("No hurry", "Pas pressé")); Text(L("Asked about on Saturdays only", "La question revient seulement le samedi")).font(.footnote).foregroundStyle(.secondary) } } }
                     if remind {
                         DatePicker(L("When", "Quand"), selection: $date).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB"))
                         Button(L("Tomorrow at 9:00", "Demain à 9h")) { let c = Calendar.current; date = c.date(bySettingHour: 9, minute: 0, second: 0, of: c.date(byAdding: .day, value: 1, to: Date())!)! }
@@ -170,7 +179,7 @@ struct Editor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "Annuler")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(L("Save", "Enregistrer")) {
-                    var x = item; x.date = remind ? date : nil; x.alarm = remind && item.alarm; if !remind { x.weekdays = [] }
+                    var x = item; x.date = remind ? date : nil; x.alarm = remind && item.alarm; if remind { x.someday = nil }; if !remind { x.weekdays = [] }
                     if remind, !x.weekdays.isEmpty, date <= Date() || !x.weekdays.contains(Calendar.current.component(.weekday, from: date)) { x.date = Store.next(date, x.weekdays) }
                     if let n = store.items.firstIndex(where: { $0.id == x.id }) { store.items[n] = x }; dismiss()
                 }.disabled(item.text.trimmingCharacters(in: .whitespaces).isEmpty) }
@@ -191,7 +200,7 @@ struct SettingsView: View {
                 Section {
                     Toggle(L("Daily check-in", "Question du jour"), isOn: $store.checkOn)
                     if store.checkOn { DatePicker(L("Time", "Heure"), selection: Binding(get: { Calendar.current.date(bySettingHour: store.checkMinutes / 60, minute: store.checkMinutes % 60, second: 0, of: Date())! }, set: { let c = Calendar.current; store.checkMinutes = c.component(.hour, from: $0) * 60 + c.component(.minute, from: $0) }), displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB")) }
-                } footer: { Text(L("Asks about everything still unticked, every day until you tick it. If you don't open the app for a week, it stops.", "Te demande chaque jour où en est ce qui n'est pas coché. Si tu n'ouvres pas l'app pendant une semaine, ça s'arrête.")) }
+                } footer: { Text(L("Asks about everything still unticked, every day until you tick it. What isn't urgent comes back on Saturdays. If you don't open the app for a week, it stops.", "Te demande chaque jour où en est ce qui n'est pas coché. Ce qui n'est pas pressé revient le samedi. Si tu n'ouvres pas l'app pendant une semaine, ça s'arrête.")) }
                 Section {
                     NavigationLink { BackupView().environmentObject(store) } label: { LabeledContent(L("Backup", "Sauvegarde"), value: !Backup.chosen ? L("Off", "Non") : store.backupProblem == nil ? L("On", "Oui") : L("Problem", "Problème")) }
                     NavigationLink { PlacesView().environmentObject(store) } label: { LabeledContent(L("Shops", "Magasins"), value: store.places.isEmpty ? L("None", "Aucun") : "\(store.places.count)") }

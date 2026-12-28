@@ -32,7 +32,7 @@ jobs:
           xcodebuild -project PenseBete.xcodeproj -scheme PenseBete -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || { grep error: sim.log | head > out/sim-errors.log; exit 1; }
           D=$(xcrun simctl list devices available | grep -E "iPhone 17 \(" | tail -1 | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot $D; xcrun simctl bootstatus $D -b > /dev/null
           xcrun simctl install $D ds/Build/Products/Debug-iphonesimulator/PenseBete.app
-          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $D com.relarkvoth.pensebete "$@"; sleep 6; xcrun simctl io $D screenshot full.png; sips -Z 1100 full.png --out out/$n.png > /dev/null; }
+          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $D com.relarkvoth.pensebete "$@"; sleep 10; xcrun simctl io $D screenshot full.png; sips -Z 1100 full.png --out out/$n.png > /dev/null; }
           shot todo -demo -AppleLanguages "(fr)"; shot edit -demo -edit -AppleLanguages "(fr)"; shot mail -demo -mail -AppleLanguages "(fr)"; shot widget -demo -widget -AppleLanguages "(fr)"; shot backup -demo -backup -AppleLanguages "(fr)"; shot places -demo -places -AppleLanguages "(fr)"; shot settings -demo -settings -AppleLanguages "(fr)"; shot groceries -demo -groceries -AppleLanguages "(fr)"
           xcrun simctl ui $D appearance dark; shot dark -demo
       - name: Report

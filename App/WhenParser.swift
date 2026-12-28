@@ -5,6 +5,7 @@ struct ParsedNote: Equatable {
     var title: String
     var date: Date?
     var alarm = false
+    var someday = false        // no hurry: "la prochaine fois que je vais au magasin"
     var weekdays: [Int] = []   // 1 = Sunday ... 7 = Saturday, for repeating alarms
 }
 
@@ -17,8 +18,24 @@ enum WhenParser {
         ("juillet|july", 7), ("ao[uû]t|august", 8), ("septembre|september", 9), ("octobre|october", 10), ("novembre|november", 11), ("d[ée]cembre|december", 12)]
     static let B = "(?<![\\p{L}\\p{N}])", E = "(?![\\p{L}\\p{N}])"
 
+    static let generic = "(?:(?:mais )?(?:ce n'est |c'est |it's )?(?:pas|rien d'|not|no) ?(?:press[ée]e?|urgente?|urgent|rush)|sans urgence|un jour(?!\\s+(?:de|f[ée]ri[ée]|off|sur|par|ou))|someday|one day(?!\\s+(?:of|off|pass)))"
+    static let going = "(?:(?:pour |à )?la prochaine fois(?:\\s+(?:que|qu')\\s*(?:je|j'|on)TAIL)?|(?:quand|lorsque|d[èe]s que|le jour o[ùu])\\s+(?:je|j'|on)\\s*(?:y\\s+)?(?:vais|irai|passe|passerai|serai|suis|va|ira|retourne|retournerai)TAIL|(?:for )?next time(?:\\s+(?:i|we)\\s+TAIL)?|when(?:ever)?\\s+(?:i|we)(?:'m|\\s+(?:go|am|get|are))TAIL)"
+        .replacingOccurrences(of: "TAIL", with: "\\b[^,.;]*?(?=\\s+(?:\\(V)|je dois|il faut|n'oublie)(?![\\p{L}])|\\s*[,.;]|\\s*$)".replacingOccurrences(of: "\\(V)", with: verbs))
+
+    /// Takes "no hurry" words out of a note. A condition other than shopping stays in the text.
+    static func hurry(_ text: String) -> (text: String, someday: Bool) {
+        var s = text.replacingOccurrences(of: "’", with: "'"), found = false
+        let opt: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        if let r = s.range(of: B + generic + E, options: opt) { s.replaceSubrange(r, with: " "); found = true }
+        if let r = s.range(of: B + going, options: opt) {
+            found = true; let words = String(s[r])
+            if words.range(of: "prochaine fois\\s*$|next time\\s*$|magasin|courses|supermarch|march[ée]|boutique|pharmacie|shop|store|market|groceries|\\by (?:vais|irai|passe)|\\bthere\\b", options: opt) != nil { s.replaceSubrange(r, with: " ") }
+        }
+        return (s, found)
+    }
+
     static func parse(_ raw: String, now: Date = Date(), calendar cal: Calendar = .current) -> ParsedNote {
-        var s = raw.replacingOccurrences(of: "’", with: "'")
+        let calm = hurry(raw); var s = calm.text
 
         /// Finds a pattern, removes it from the text and returns its groups.
         func take(_ p: String, remove: Bool = true) -> [String]? {
@@ -34,7 +51,7 @@ enum WhenParser {
         let alarm = isWake || take("\(B)(?:alarmes?|alarms?|sonner?)\(E)", remove: false) != nil
         _ = take("\(B)(?:(?:mets|met|mettre|ajoute|cr[ée]e|programme)(?:[- ]moi)? une alarme|(?:set|create|add) (?:me )?an alarm)\(E)(?:\\s+(?:pour|for)\(E)(?=\\s+(?:\\p{L}|$)))?")
 
-        var out = ParsedNote(title: "", date: nil, alarm: alarm)
+        var out = ParsedNote(title: "", date: nil, alarm: alarm, someday: calm.someday)
         let start = cal.startOfDay(for: now)
         func addDays(_ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: start)! }
 
@@ -135,7 +152,7 @@ enum WhenParser {
 
     static func clean(_ text: String) -> String {
         var s = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        let lead = "^[\\s,.;:!-]*(?:(?:et|and|puis|then)\\s+)?(?:(?:s'il te pla[iî]t|please|stp)[\\s,]*)?(?:(?:n'oublie(?:r|z)? pas|ne pas oublier|pense[rz]?|rappelle[- ]moi|souviens[- ]toi|je dois|j'ai besoin|il faut(?: que je)?|(?:do not|don't) forget|remember(?: that)?|remind me(?: that)?|i (?:need|have|want)|i must|i should)(?:\\s+(?:de|d'|à|to)(?=\\s|\\p{L}))?\\s*(?:i (?:need|have) to\\s+)?)"
+        let lead = "^[\\s,.;:!-]*(?:(?:et|and|puis|then)\\s+)?(?:(?:s'il te pla[iî]t|please|stp)[\\s,]*)?(?:(?:n'oublie(?:r|z)? pas|ne pas oublier|pense[rz]?|rappelle[- ]moi|souviens[- ]toi|je dois|je voudrais|je veux|j'aimerais|j'ai besoin|il faut(?: que je)?|(?:do not|don't) forget|remember(?: that)?|remind me(?: that)?|i (?:need|have|want)|i must|i should)(?:\\s+(?:de|d'|à|to)(?=\\s|\\p{L}))?\\s*(?:i (?:need|have) to\\s+)?)"
         for _ in 0..<2 { s = s.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive]) }
         s = s.replacingOccurrences(of: "^d'", with: "", options: [.regularExpression, .caseInsensitive])
         s = s.replacingOccurrences(of: "\\s+(?:à|at|le|on|pour|for|avant|before|et|and|de|to)\\s*$", with: "", options: [.regularExpression, .caseInsensitive])

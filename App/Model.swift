@@ -23,6 +23,9 @@ struct Item: Identifiable, Codable, Equatable {
     var mailTo: String?
     var mailSubject: String?
     var mailBody: String?
+    var someday: Bool?
+    /// No date and no hurry: left out of the daily question, except on Saturday.
+    var calm: Bool { someday == true && date == nil }
 
     var isMail: Bool { kind == .todo && (mailBody != nil || text.range(of: "(?<!\\p{L})(?:e-?mails?|mails?|courriels?|[ée]crire [àa]u?|write to)(?!\\p{L})", options: [.regularExpression, .caseInsensitive]) != nil) }
 }
@@ -82,7 +85,7 @@ struct Item: Identifiable, Codable, Equatable {
 
     @Published var widgetReady = true
     var glance: Glance {
-        let open = items.filter { !$0.done }, todo = open.filter { $0.kind == .todo }.sorted { ($0.date ?? .distantFuture, $0.created) < ($1.date ?? .distantFuture, $1.created) }, buy = open.filter { $0.kind == .groceries }
+        let open = items.filter { !$0.done && !$0.calm }, todo = open.filter { $0.kind == .todo }.sorted { ($0.date ?? .distantFuture, $0.created) < ($1.date ?? .distantFuture, $1.created) }, buy = open.filter { $0.kind == .groceries }
         let row: (Item) -> Glance.Row = { .init(id: $0.id.uuidString, text: String($0.text.prefix(80)), date: $0.date, alarm: $0.alarm) }
         return Glance(todo: todo.prefix(6).map(row), buy: buy.prefix(6).map(row), todoCount: todo.count, buyCount: buy.count, french: french)
     }
@@ -103,26 +106,27 @@ struct Item: Identifiable, Codable, Equatable {
 
     func add(_ raw: String, tab: Kind) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }
-        if tab == .groceries { let n = addGroceries(WhenParser.groceries(text)); message = n == 0 ? L("Already on your list.", "Déjà sur ta liste.") : L("\(n) added.", n > 1 ? "\(n) ajoutés." : "1 ajouté."); return }
+        if tab == .groceries { let c = WhenParser.hurry(text), n = addGroceries(WhenParser.groceries(c.text), calm: c.someday); message = n == 0 ? L("Already on your list.", "Déjà sur ta liste.") : c.someday ? L("\(n) kept for next time.", "\(n) pour la prochaine fois.") : L("\(n) added.", n > 1 ? "\(n) ajoutés." : "1 ajouté."); return }
         message = L("One moment…", "Un instant…")
         let parts = await Splitter.split(text)
-        var said: [String] = [], bought = 0, plain = 0
+        var said: [String] = [], bought = 0, plain = 0, calm = false
         for part in parts {
             let p = WhenParser.parse(part)
-            if p.date == nil, !p.alarm, let buy = WhenParser.shopping(p.title) { bought += addGroceries(buy); continue }
+            if p.date == nil, !p.alarm, let buy = WhenParser.shopping(p.title) { bought += addGroceries(buy, calm: p.someday); calm = calm || p.someday; continue }
             let title = p.title.isEmpty ? (p.alarm ? L("Alarm", "Alarme") : part) : p.title
-            items.append(Item(text: title, date: p.date, alarm: p.alarm && p.date != nil, weekdays: p.weekdays))
+            items.append(Item(text: title, date: p.date, alarm: p.alarm && p.date != nil, weekdays: p.weekdays, someday: p.someday && p.date == nil ? true : nil)); calm = calm || p.someday && p.date == nil
             if let d = p.date { said.append((p.alarm ? L("Alarm ", "Alarme ") : L("Reminder ", "Rappel ")) + when(d).lowercasedFirst) } else { plain += 1 }
         }
         if bought > 0 { said.append(L("\(bought) added to groceries", "\(bought) dans les courses")) }
+        if calm { said.append(L("No hurry", "Sans urgence")) }
         if plain > 0, said.isEmpty { said.append(L("Added", "Ajouté")) }
         message = said.joined(separator: ". ") + (said.isEmpty ? "" : ".")
     }
 
-    private func addGroceries(_ a: [String]) -> Int {
+    private func addGroceries(_ a: [String], calm: Bool = false) -> Int {
         let have = Set(items.filter { $0.kind == .groceries && !$0.done }.map { $0.text.lowercased() })
         let new = a.filter { !have.contains($0.lowercased()) }
-        items += new.map { Item(text: $0, kind: .groceries) }; return new.count
+        items += new.map { Item(text: $0, kind: .groceries, someday: calm ? true : nil) }; return new.count
     }
 
     func toggle(_ id: UUID) {
@@ -135,6 +139,9 @@ struct Item: Identifiable, Codable, Equatable {
         items[i].done.toggle(); items[i].doneAt = items[i].done ? Date() : nil
     }
     func later(_ id: UUID, by s: TimeInterval) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].date = Date().addingTimeInterval(s); items[i].alarm = false } }
+    func setCalm(_ id: UUID, _ on: Bool) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].someday = on ? true : nil; if on { items[i].date = nil; items[i].alarm = false; items[i].weekdays = [] } } }
+    /// "I'm going today": everything kept for next time joins the list.
+    func goShopping() { var a = items; for i in a.indices where a[i].kind == .groceries && !a[i].done && a[i].calm { a[i].someday = nil }; items = a }
     func delete(_ id: UUID) { items.removeAll { $0.id == id } }
 
     static func next(_ d: Date, _ days: [Int]) -> Date {
@@ -148,7 +155,7 @@ struct Item: Identifiable, Codable, Equatable {
         func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { c.date(bySettingHour: h, minute: m, second: 0, of: c.date(byAdding: .day, value: d, to: t)!)! }
         return [Item(text: L("Call the garage", "Appeler le garage"), date: at(-1, 17)), Item(text: L("Get up for a run", "Se lever pour courir"), date: at(1, 5, 50), alarm: true, weekdays: [3, 6]),
                 Item(text: L("Email the bank", "Écrire un mail à la banque"), date: at(1, 10), note: L("Ask for the statement", "Demander le relevé")), Item(text: L("Sort the photos", "Trier les photos")),
-                Item(text: L("Rice", "Riz"), kind: .groceries), Item(text: L("Milk", "Lait"), kind: .groceries), Item(text: L("Yogurt", "Yaourt"), kind: .groceries), Item(text: L("Bread", "Pain"), kind: .groceries, done: true, doneAt: Date())]
+                Item(text: L("Rice", "Riz"), kind: .groceries), Item(text: L("Milk", "Lait"), kind: .groceries), Item(text: L("Yogurt", "Yaourt"), kind: .groceries), Item(text: L("Batteries", "Piles"), kind: .groceries, someday: true), Item(text: L("Light bulb", "Ampoule"), kind: .groceries, someday: true), Item(text: L("Repaint the shelf", "Repeindre l'étagère"), someday: true), Item(text: L("Bread", "Pain"), kind: .groceries, done: true, doneAt: Date())]
     }
 }
 

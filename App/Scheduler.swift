@@ -56,7 +56,7 @@ struct SnoozeIntent: LiveActivityIntent {
             let c = Calendar.current
             for n in 0..<8 {
                 guard let day = c.date(byAdding: .day, value: n, to: now), let at = c.date(bySettingHour: checkMinutes / 60, minute: checkMinutes % 60, second: 0, of: day), at > now else { continue }
-                let due = open.filter { ($0.date ?? .distantPast) < at }
+                let due = open.filter { ($0.date ?? .distantPast) < at && (!$0.calm || c.component(.weekday, from: at) == 7) }
                 if let body = question(due) { wanted.append((at, "check.\(n)", L("Before you forget", "Avant d'oublier"), body, nil)) }
             }
         }
