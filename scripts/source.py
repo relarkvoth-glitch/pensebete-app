@@ -14,6 +14,7 @@ app = {"name": "Pense-bête", "bundleIdentifier": "com.relarkvoth.pensebete", "d
        "versions": [new] + [x for x in before if x["version"] != v][:5],
        "appPermissions": {"entitlements": ["com.apple.security.application-groups"], "privacy": {
            "NSAlarmKitUsageDescription": "Pour faire sonner les alarmes que tu demandes. / To ring the alarms you ask for.",
+           "NSCalendarsFullAccessUsageDescription": "Pour afficher tes rendez-vous et te les rappeler. / To show your events and remind you of them.",
            "NSLocationWhenInUseUsageDescription": "Pour te rappeler tes courses quand tu arrives au magasin. / To remind you of your groceries at the shop.",
            "NSMicrophoneUsageDescription": "Pour dicter tes rappels. / To dictate your reminders.",
            "NSSpeechRecognitionUsageDescription": "Pour transformer ta voix en texte. / To turn your voice into text."}},

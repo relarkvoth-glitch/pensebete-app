@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 struct Glance: Codable, Equatable {
-    struct Row: Codable, Equatable, Identifiable { var id: String; var text: String; var date: Date?; var alarm: Bool }
+    struct Row: Codable, Equatable, Identifiable { var id: String; var text: String; var date: Date?; var alarm: Bool; var event: Bool?; var allDay: Bool? }
     var todo: [Row] = [], buy: [Row] = []
     var todoCount = 0, buyCount = 0
     var french = true

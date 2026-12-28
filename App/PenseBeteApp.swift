@@ -1,13 +1,18 @@
 import SwiftUI
 import AppIntents
+import BackgroundTasks
 
 @main struct PenseBeteApp: App {
     @StateObject private var store = Store.shared
     @Environment(\.scenePhase) private var phase
     init() { Scheduler.shared.start() }
+    static let refresh = "com.relarkvoth.pensebete.refresh"
+    /// iOS chooses when: this only asks for a look at the calendar, a few times a day.
+    static func askRefresh() { let r = BGAppRefreshTaskRequest(identifier: refresh); r.earliestBeginDate = Date().addingTimeInterval(4 * 3600); try? BGTaskScheduler.shared.submit(r) }
     var body: some Scene {
         WindowGroup { ContentView().environmentObject(store) }
-            .onChange(of: phase) { _, p in if p == .active { store.sync(); store.share(); store.backupNow(after: 1) } }
+            .onChange(of: phase) { _, p in if p == .active { store.readCalendar(); store.backupNow(after: 1) } else if p == .background { Self.askRefresh() } }
+            .backgroundTask(.appRefresh(Self.refresh)) { await MainActor.run { Self.askRefresh(); Store.shared.readCalendar() }; await Store.shared.settle() }
     }
 }
 

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import WidgetKit
+import EventKit
 
 let french = (Locale.preferredLanguages.first ?? "en").hasPrefix("fr")
 func L(_ en: String, _ fr: String) -> String { french ? fr : en }
@@ -41,6 +42,11 @@ struct Item: Identifiable, Codable, Equatable {
     @AppStorage("checkOn") var checkOn = true { didSet { sync() } }
     @AppStorage("checkMinutes") var checkMinutes = 17 * 60 + 50 { didSet { sync() } }
 
+    @AppStorage("eveOn") var eveOn = true { didSet { sync() } }
+    @AppStorage("eveMinutes") var eveMinutes = 20 * 60 { didSet { sync() } }
+    @AppStorage("calendarOn") var calendarOn = false { didSet { readCalendar() } }
+    @AppStorage("eventLead") var eventLead = 30 { didSet { sync() } }
+    @Published var events: [Event] = []
     @AppStorage("snooze") var snooze = 10 { didSet { sync() } }
 
     private let file = URL.documentsDirectory.appending(path: "items.json")
@@ -54,6 +60,22 @@ struct Item: Identifiable, Codable, Equatable {
         }
         if !demo, let d = UserDefaults.standard.data(forKey: "places"), let p = try? JSONDecoder().decode([Place].self, from: d) { places = p }
         loading = false
+        if demo { events = Store.sampleEvents } else {
+            if calendarOn { events = CalendarBox.read() }
+            NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Store.shared.readCalendar() } }
+        }
+    }
+
+    /// Reads the calendar again, then sets the reminders and the widget.
+    func readCalendar() {
+        guard !demo else { return }
+        events = calendarOn ? CalendarBox.read() : []; share(); sync()
+    }
+    func hide(_ e: Event) { CalendarBox.seen.insert(e.id); events.removeAll { $0.id == e.id }; share(); sync() }
+
+    static var sampleEvents: [Event] {
+        let c = Calendar.current, t = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: Date()))!
+        return [Event(id: "1", title: L("Dentist", "Dentiste"), start: t.addingTimeInterval(14 * 3600), end: t.addingTimeInterval(15 * 3600), place: "Rue Haute 12", color: 0xE5432D), Event(id: "2", title: L("Sam's birthday", "Anniversaire de Sam"), start: t.addingTimeInterval(86400), end: t.addingTimeInterval(2 * 86400), allDay: true, color: 0x9B59B6)]
     }
 
     var saved: Saved { Saved(items: items, places: places) }
@@ -87,7 +109,10 @@ struct Item: Identifiable, Codable, Equatable {
     var glance: Glance {
         let open = items.filter { !$0.done && !$0.calm }, todo = open.filter { $0.kind == .todo }.sorted { ($0.date ?? .distantFuture, $0.created) < ($1.date ?? .distantFuture, $1.created) }, buy = open.filter { $0.kind == .groceries }
         let row: (Item) -> Glance.Row = { .init(id: $0.id.uuidString, text: String($0.text.prefix(80)), date: $0.date, alarm: $0.alarm) }
-        return Glance(todo: todo.prefix(6).map(row), buy: buy.prefix(6).map(row), todoCount: todo.count, buyCount: buy.count, french: french)
+        let c = Calendar.current, near = events.filter { c.isDateInToday($0.shown) || c.isDateInTomorrow($0.shown) }
+        let cal = near.map { Glance.Row(id: $0.id, text: String($0.title.prefix(80)), date: $0.allDay ? c.startOfDay(for: $0.shown) : $0.start, alarm: false, event: true, allDay: $0.allDay) }
+        let mixed = (todo.map(row) + cal).sorted { ($0.date ?? .distantFuture) < ($1.date ?? .distantFuture) }
+        return Glance(todo: Array(mixed.prefix(6)), buy: buy.prefix(6).map(row), todoCount: todo.count, buyCount: buy.count, french: french)
     }
     /// Gives the widget its copy of the list.
     func share() { guard !demo else { return }; widgetReady = SharedBox.write(glance); WidgetCenter.shared.reloadAllTimelines() }
@@ -97,8 +122,8 @@ struct Item: Identifiable, Codable, Equatable {
     func sync() {
         guard !loading, !demo else { return }
         let previous = job; previous?.cancel()
-        let snap = items, on = checkOn, at = checkMinutes, spots = places
-        job = Task { _ = await previous?.value; if Task.isCancelled { return }; let t = await Scheduler.shared.apply(snap, checkOn: on, checkMinutes: at, places: spots); if !Task.isCancelled { trouble = t } }
+        let snap = items, on = checkOn, at = checkMinutes, spots = places, cal = events, lead = eventLead, eve = eveOn ? eveMinutes : nil
+        job = Task { _ = await previous?.value; if Task.isCancelled { return }; let t = await Scheduler.shared.apply(snap, checkOn: on, checkMinutes: at, places: spots, events: cal, lead: lead, eve: eve); if !Task.isCancelled { trouble = t } }
     }
 
     /// Waits until the reminders are really set, for Siri.

@@ -35,13 +35,13 @@ struct SnoozeIntent: LiveActivityIntent {
     }
 
     /// Returns a sentence for the person when something will not ring.
-    func apply(_ items: [Item], checkOn: Bool, checkMinutes: Int, places: [Place]) async -> String? {
+    func apply(_ items: [Item], checkOn: Bool, checkMinutes: Int, places: [Place], events: [Event], lead: Int, eve: Int?) async -> String? {
         let open = items.filter { !$0.done }, now = Date()
         var trouble: String?
         let failed = await alarms(open.filter { $0.alarm && ($0.date ?? now) > now || $0.alarm && !$0.weekdays.isEmpty }, &trouble)
         for id in snoozes.keys where id != "test" && !open.contains(where: { $0.id.uuidString == id && $0.alarm }) { cancelSnooze(id) }
         if Task.isCancelled { return nil }
-        guard !open.isEmpty else { center.removeAllPendingNotificationRequests(); return trouble }
+        guard !open.isEmpty || !events.isEmpty else { center.removeAllPendingNotificationRequests(); return trouble }
         let ok = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         if !ok { trouble = L("Notifications are off, so reminders won't appear.", "Les notifications sont coupées : les rappels ne s'afficheront pas.") }
 
@@ -52,8 +52,22 @@ struct SnoozeIntent: LiveActivityIntent {
             let q = L("Did you do it?", "C'est fait ?")
             wanted.append((d.addingTimeInterval(1800), "\(i.id).1", i.text, q, i.id)); wanted.append((d.addingTimeInterval(7200), "\(i.id).2", i.text, q, i.id))
         } }
+        let c = Calendar.current
+        if lead >= 0 { for e in events where !e.allDay {
+            let body = (lead == 0 ? L("Now", "Maintenant") : lead < 60 ? L("In \(lead) minutes", "Dans \(lead) minutes") : lead == 60 ? L("In 1 hour", "Dans 1 heure") : L("In 2 hours", "Dans 2 heures")) + L(", at ", ", à ") + hour(e.start) + (e.place.isEmpty ? "" : ". " + e.place)
+            wanted.append((e.start.addingTimeInterval(Double(-lead * 60)), "cal.\(e.id)", e.title, body, nil))
+        } }
+        if let eve {
+            for n in 0..<8 {
+                guard let day = c.date(byAdding: .day, value: n, to: now), let at = c.date(bySettingHour: eve / 60, minute: eve % 60, second: 0, of: day), let next = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: day)) else { continue }
+                var list: [(Date, String)] = events.filter { c.isDate($0.start, inSameDayAs: next) || $0.allDay && $0.start <= next && $0.end > next }.map { ($0.allDay ? next : $0.start, ($0.allDay ? "" : hour($0.start) + " ") + $0.title) }
+                for i in open { if let d = i.date, c.isDate(d, inSameDayAs: next) || d < next && i.weekdays.contains(c.component(.weekday, from: next)) { list.append((c.date(bySettingHour: c.component(.hour, from: d), minute: c.component(.minute, from: d), second: 0, of: next) ?? d, hour(d) + " " + i.text)) } }
+                guard !list.isEmpty else { continue }
+                let s = list.sorted { $0.0 < $1.0 }.map(\.1)
+                wanted.append((at, "eve.\(n)", L("Tomorrow", "Demain"), s.prefix(6).joined(separator: "\n") + (s.count > 6 ? L("\nand \(s.count - 6) more", "\net \(s.count - 6) de plus") : ""), nil))
+            }
+        }
         if checkOn {
-            let c = Calendar.current
             for n in 0..<8 {
                 guard let day = c.date(byAdding: .day, value: n, to: now), let at = c.date(bySettingHour: checkMinutes / 60, minute: checkMinutes % 60, second: 0, of: day), at > now else { continue }
                 let due = open.filter { ($0.date ?? .distantPast) < at && (!$0.calm || c.component(.weekday, from: at) == 7) }

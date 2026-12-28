@@ -47,6 +47,8 @@ struct ContentView: View {
         if tab == .groceries { let n = open.filter { !$0.calm }.count; return n == 0 ? L("Nothing to buy", "Rien à acheter") : L("\(n) to buy", "\(n) à acheter") }
         let late = open.filter { group($0) == 0 }.count, today = open.filter { group($0) == 1 }.count
         if late > 0 { return L("\(late) late", "\(late) en retard") }
+        let meet = store.events.filter { Calendar.current.isDateInToday($0.shown) }.count
+        if today == 0, meet > 0 { return L("\(meet) in your calendar", meet > 1 ? "\(meet) rendez-vous" : "1 rendez-vous") }
         return today > 0 ? L("\(today) today", "\(today) aujourd'hui") : L("Nothing left today", "Plus rien aujourd'hui")
     }
 
@@ -94,11 +96,33 @@ struct ContentView: View {
         return Calendar.current.isDateInToday(d) ? 1 : Calendar.current.isDateInTomorrow(d) ? 2 : 3
     }
 
+    private enum Line: Identifiable {
+        case item(Item), event(Event)
+        var id: String { switch self { case .item(let i): i.id.uuidString; case .event(let e): "e" + e.id } }
+        var date: Date { switch self { case .item(let i): i.date ?? i.created; case .event(let e): e.shown } }
+    }
+    private func lines(_ g: Int) -> [Line] {
+        let c = Calendar.current, e = store.events.filter { (c.isDateInToday($0.shown) ? 1 : c.isDateInTomorrow($0.shown) ? 2 : 3) == g }
+        return (open.filter { group($0) == g }.map(Line.item) + e.map(Line.event)).sorted { $0.date < $1.date }
+    }
+    private func eventRow(_ e: Event) -> some View {
+        Button { if let u = URL(string: "calshow:\(e.start.timeIntervalSinceReferenceDate)") { UIApplication.shared.open(u) } } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "calendar").font(.system(size: 22)).foregroundStyle(Color(light: e.color, dark: e.color)).frame(width: 36, height: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(e.title).fontWeight(.medium)
+                    Text((e.allDay ? dayText(e.shown) + L(", all day", ", toute la journée") : e.start < Date() ? L("Now, until ", "En cours, jusqu'à ") + hour(e.end) : when(e.start)) + (e.place.isEmpty ? "" : " · " + e.place)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.contentShape(.rect)
+        }.buttonStyle(.plain).alignmentGuide(.listRowSeparatorLeading) { _ in 48 }.listRowInsets(.init(top: 5, leading: 14, bottom: 5, trailing: 16))
+            .swipeActions { Button(L("Hide", "Masquer")) { withAnimation { store.hide(e) } }.tint(.gray) }
+    }
+
     private var list: some View {
         let names = [L("Late", "En retard"), L("Today", "Aujourd'hui"), L("Tomorrow", "Demain"), L("Later", "Plus tard"), L("Any time", "Sans date"), L("No hurry", "Pas pressé")]
         let done = store.items.filter { $0.kind == tab && $0.done }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
         return List {
-            if open.isEmpty { ContentUnavailableView(tab == .todo ? L("All clear", "Tout est fait") : L("Your list is empty", "Ta liste est vide"), systemImage: tab == .todo ? "checkmark.circle" : "basket", description: Text(L("Type or dictate above.", "Écris ou dicte au-dessus."))).listRowSeparator(.hidden) }
+            if open.isEmpty, tab == .groceries || store.events.isEmpty { ContentUnavailableView(tab == .todo ? L("All clear", "Tout est fait") : L("Your list is empty", "Ta liste est vide"), systemImage: tab == .todo ? "checkmark.circle" : "basket", description: Text(L("Type or dictate above.", "Écris ou dicte au-dessus."))).listRowSeparator(.hidden) }
             if tab == .groceries {
                 ForEach(open.filter { !$0.calm }) { row($0) }
                 let next = open.filter(\.calm)
@@ -108,8 +132,8 @@ struct ContentView: View {
                 }.textCase(nil) } }
             }
             else { ForEach(0..<6, id: \.self) { g in
-                let a = open.filter { group($0) == g }.sorted { ($0.date ?? $0.created) < ($1.date ?? $1.created) }
-                if !a.isEmpty { Section { ForEach(a) { row($0) } } header: { Text(names[g]).font(.subheadline.bold()).foregroundStyle(g == 0 ? .red : .primary).textCase(nil) } }
+                let a = lines(g)
+                if !a.isEmpty { Section { ForEach(a) { l in switch l { case .item(let i): row(i); case .event(let e): eventRow(e) } } } header: { Text(names[g]).font(.subheadline.bold()).foregroundStyle(g == 0 ? .red : .primary).textCase(nil) } }
             } }
             if !done.isEmpty {
                 Section { DisclosureGroup(isExpanded: $showDone) {
@@ -202,6 +226,11 @@ struct SettingsView: View {
                     if store.checkOn { DatePicker(L("Time", "Heure"), selection: Binding(get: { Calendar.current.date(bySettingHour: store.checkMinutes / 60, minute: store.checkMinutes % 60, second: 0, of: Date())! }, set: { let c = Calendar.current; store.checkMinutes = c.component(.hour, from: $0) * 60 + c.component(.minute, from: $0) }), displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB")) }
                 } footer: { Text(L("Asks about everything still unticked, every day until you tick it. What isn't urgent comes back on Saturdays. If you don't open the app for a week, it stops.", "Te demande chaque jour où en est ce qui n'est pas coché. Ce qui n'est pas pressé revient le samedi. Si tu n'ouvres pas l'app pendant une semaine, ça s'arrête.")) }
                 Section {
+                    Toggle(L("The evening before", "La veille au soir"), isOn: $store.eveOn)
+                    if store.eveOn { DatePicker(L("Time", "Heure"), selection: Binding(get: { Calendar.current.date(bySettingHour: store.eveMinutes / 60, minute: store.eveMinutes % 60, second: 0, of: Date())! }, set: { let c = Calendar.current; store.eveMinutes = c.component(.hour, from: $0) * 60 + c.component(.minute, from: $0) }), displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: french ? "fr_BE" : "en_GB")) }
+                } footer: { Text(L("Tells you what is planned for the next day: tasks and calendar.", "Te dit ce qui est prévu le lendemain : tâches et calendrier.")) }
+                Section {
+                    NavigationLink { CalendarView().environmentObject(store) } label: { LabeledContent(L("Calendar", "Calendrier"), value: store.calendarOn ? L("On", "Oui") : L("Off", "Non")) }
                     NavigationLink { BackupView().environmentObject(store) } label: { LabeledContent(L("Backup", "Sauvegarde"), value: !Backup.chosen ? L("Off", "Non") : store.backupProblem == nil ? L("On", "Oui") : L("Problem", "Problème")) }
                     NavigationLink { PlacesView().environmentObject(store) } label: { LabeledContent(L("Shops", "Magasins"), value: store.places.isEmpty ? L("None", "Aucun") : "\(store.places.count)") }
                     LabeledContent("Widget", value: store.widgetReady ? L("Ready", "Prêt") : L("Not possible with this certificate", "Impossible avec ce certificat"))

@@ -20,6 +20,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSAlarmKitUsageDescription: Pour faire sonner les alarmes que tu demandes. / To ring the alarms you ask for.
+        NSCalendarsFullAccessUsageDescription: Pour afficher tes rendez-vous et te les rappeler. / To show your events and remind you of them.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.relarkvoth.pensebete.refresh]
         NSLocationWhenInUseUsageDescription: Pour te rappeler tes courses quand tu arrives au magasin. / To remind you of your groceries at the shop.
         NSMicrophoneUsageDescription: Pour dicter tes rappels. / To dictate your reminders.
         NSSpeechRecognitionUsageDescription: Pour transformer ta voix en texte. / To turn your voice into text.

@@ -35,10 +35,11 @@ struct GlanceView: View {
             if rows.isEmpty { Text(buy ? (fr ? "Rien à acheter" : "Nothing to buy") : (fr ? "Tout est fait" : "All clear")).font(.footnote).foregroundStyle(.secondary) }
             ForEach(rows.prefix(n)) { r in
                 HStack(spacing: 8) {
-                    Button(intent: ToggleIntent(item: r.id)) { Image(systemName: "circle").font(.system(size: 20)).foregroundStyle(tint).frame(width: 24, height: 30) }.buttonStyle(.plain).accessibilityLabel(r.text)
+                    if r.event == true { Image(systemName: "calendar").font(.system(size: 17)).foregroundStyle(tint).frame(width: 24, height: 30) }
+                    else { Button(intent: ToggleIntent(item: r.id)) { Image(systemName: "circle").font(.system(size: 20)).foregroundStyle(tint).frame(width: 24, height: 30) }.buttonStyle(.plain).accessibilityLabel(r.text) }
                     VStack(alignment: .leading, spacing: 0) {
                         Text(r.text).font(.subheadline.weight(.medium)).lineLimit(1)
-                        if let d = r.date { Text(label(d)).font(.caption).foregroundStyle(d < now ? Color.red : .secondary).lineLimit(1) }
+                        if let d = r.date { Text(label(d, r.allDay == true)).font(.caption).foregroundStyle(d < now && r.event != true ? Color.red : .secondary).lineLimit(1) }
                     }
                 }.frame(height: 32)
             }
@@ -48,14 +49,15 @@ struct GlanceView: View {
 
     private func lock(_ g: Glance) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            if let r = g.todo.first { Text(r.text).font(.headline).lineLimit(1); if let d = r.date { Text(label(d)).lineLimit(1) } } else { Text(fr ? "Tout est fait" : "All clear").font(.headline) }
+            if let r = g.todo.first { Text(r.text).font(.headline).lineLimit(1); if let d = r.date { Text(label(d, r.allDay == true)).lineLimit(1) } } else { Text(fr ? "Tout est fait" : "All clear").font(.headline) }
             if g.buyCount > 0 { Text(fr ? "\(g.buyCount) à acheter" : "\(g.buyCount) to buy").foregroundStyle(.secondary) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func label(_ d: Date) -> String {
+    private func label(_ d: Date, _ allDay: Bool) -> String {
         let c = Calendar.current, n = c.dateComponents([.day], from: c.startOfDay(for: now), to: c.startOfDay(for: d)).day ?? 0, loc = Locale(identifier: "en_GB")
         let t = d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(loc))
+        if allDay, n == 0 || n == 1 { return n == 0 ? (fr ? "Aujourd'hui" : "Today") : (fr ? "Demain" : "Tomorrow") }
         switch n { case 0: return t; case 1: return (fr ? "Demain " : "Tomorrow ") + t; case -1: return fr ? "Hier" : "Yesterday"
         default: return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Locale(identifier: fr ? "fr_BE" : "en_GB"))) }
     }
