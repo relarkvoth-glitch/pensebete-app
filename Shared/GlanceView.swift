@@ -17,7 +17,7 @@ struct GlanceView: View {
             case .lock: lock(g)
             case .small: g.todo.isEmpty && !g.buy.isEmpty ? AnyView(column(g, buy: true, rows: 3)) : AnyView(column(g, buy: false, rows: 3))
             case .medium: HStack(spacing: 16) { column(g, buy: false, rows: 3); column(g, buy: true, rows: 3) }
-            case .large: VStack(spacing: 14) { column(g, buy: false, rows: 5); column(g, buy: true, rows: 3) }
+            case .large: VStack(spacing: 14) { column(g, buy: false, rows: 4); column(g, buy: true, rows: 3) }
             }
         } else if size == .lock { Text("Pense-bête") }
         else { VStack(alignment: .leading, spacing: 4) { Text("Pense-bête").font(.headline); Text("Ouvre l'app une fois. Si rien ne change, regarde Réglages › Widget.").font(.footnote).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
