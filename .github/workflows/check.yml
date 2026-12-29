@@ -1,0 +1,23 @@
+name: Check
+on: { push: { branches: [test] } }
+permissions: { contents: write }
+concurrency: { group: check, cancel-in-progress: true }
+jobs:
+  look:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir out; X=$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X"
+          curl -fsSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp && /tmp/xcodegen/bin/xcodegen generate
+          xcodebuild -project PenseBete.xcodeproj -scheme PenseBete -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || { grep error: sim.log | head > out/err.log; exit 1; }
+          D=$(xcrun simctl list devices available | grep -E "iPhone 17 \(" | tail -1 | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot $D; xcrun simctl bootstatus $D -b > /dev/null; sleep 60
+          xcrun simctl install $D ds/Build/Products/Debug-iphonesimulator/PenseBete.app
+          go() { n=$1; shift; P=$(xcrun simctl launch --terminate-running-process $D com.relarkvoth.pensebete "$@" | grep -oE "[0-9]+$"); for t in 1 2 3; do sleep 25; xcrun simctl io $D screenshot f.png; sips -Z 700 f.png --out out/$n$t.png > /dev/null; ps -o %cpu,time,stat -p $P >> out/$n.txt; done; sample $P 3 -file out/$n.sample > /dev/null 2>&1; true; }
+          go groceries -demo -groceries -AppleLanguages "(fr)"; go todo -demo -AppleLanguages "(fr)"; go again -demo -groceries -AppleLanguages "(fr)"
+          cp ~/Library/Logs/DiagnosticReports/PenseBete* out/ 2>/dev/null || true
+      - if: always()
+        run: |
+          echo "${{ github.sha }}" > out/status.txt; cd out; git init -q -b ci-test; git config user.name ci; git config user.email ci@users.noreply.github.com; git add -A; git commit -qm check
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-test
