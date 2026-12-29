@@ -125,7 +125,7 @@ struct ContentView: View {
             if tab == .todo, store.calendarOn || store.demo, !store.calendarAll {
                 Button { page = 3 } label: { HStack(spacing: 12) {
                     Image(systemName: "calendar.badge.plus").font(.system(size: 21)).foregroundStyle(ink).frame(width: 36, height: 40)
-                    Text(L("Choose from my calendar", "Choisir dans mon calendrier")).fontWeight(.medium).foregroundStyle(ink); Spacer()
+                    Text(L("My calendar", "Mon calendrier")).fontWeight(.medium).foregroundStyle(ink); Spacer()
                     if store.newEvents > 0 { Text(L("\(store.newEvents) new", store.newEvents > 1 ? "\(store.newEvents) nouveaux" : "1 nouveau")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary) }
                 }.contentShape(.rect) }.buttonStyle(.plain).listRowInsets(.init(top: 3, leading: 14, bottom: 3, trailing: 16)).alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
             }
