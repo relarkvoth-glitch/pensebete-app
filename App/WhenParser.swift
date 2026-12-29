@@ -18,6 +18,23 @@ enum WhenParser {
         ("juillet|july", 7), ("ao[uû]t|august", 8), ("septembre|september", 9), ("octobre|october", 10), ("novembre|november", 11), ("d[ée]cembre|december", 12)]
     static let B = "(?<![\\p{L}\\p{N}])", E = "(?![\\p{L}\\p{N}])"
 
+    /// "tous les jours à 9h et à 20h" gives one note for each time. "2 fois par jour" with no time means 9:00 and 20:00.
+    static func expand(_ raw: String) -> [String] {
+        let t = raw.replacingOccurrences(of: "’", with: "'"), opt: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        let T = #"(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?|\d{1,2}:\d{2}|\d{1,2}\s*h(?:eures?)?\s*(?:[0-5]\d)?|midi|noon|minuit|midnight)(?![\p{L}\p{N}])"#
+        let one = "(?:(?:à|a|at)\\s+\(T)|(?:à|at)\\s+\\d{1,2}(?![\\d:.\\p{L}])|\(T))", sep = #"(?:\s*[,&]\s*(?:(?:et|and)\s+)?|\s+(?:et|and|puis)\s+)"#
+        if let r = t.range(of: "\(B)\(one)(?:\(sep)\(one))+", options: opt) {
+            if t[..<r.lowerBound].range(of: "(?:entre|between|de|from)\\s*$", options: opt) != nil { return [t] }
+            var rest = String(t[r]), out: [String] = []
+            while let x = rest.range(of: one, options: opt), out.count < 6 { out.append(t[..<r.lowerBound] + " " + rest[x].trimmingCharacters(in: .whitespaces) + " " + t[r.upperBound...]); rest = String(rest[x.upperBound...]) }
+            return out
+        }
+        guard t.range(of: "\(B)\(T)", options: opt) == nil else { return [t] }
+        if t.range(of: "\(B)(?:(?:2|deux) fois par jour|twice (?:a|per) day|(?:2|two) times (?:a|per) day)\(E)", options: opt) != nil { return [t + " à 9h", t + " à 20h"] }
+        if t.range(of: "\(B)(?:(?:3|trois) fois par jour|(?:3|three) times (?:a|per) day)\(E)", options: opt) != nil { return [t + " à 9h", t + " à 14h", t + " à 20h"] }
+        return [t]
+    }
+
     static let generic = "(?:(?:mais )?(?:ce n'est |c'est |it's )?(?:pas|rien d'|not|no) ?(?:press[ée]e?|urgente?|urgent|rush)|sans urgence|(?<!dans )(?<!en )(?<!ici )un jour(?!\\s+(?:de|f[ée]ri[ée]|off|sur|par|ou))|someday|one day(?!\\s+(?:of|off|pass)))"
     static let going = "(?:(?:pour |à )?la prochaine fois(?:\\s+(?:que|qu')\\s*(?:je|j'|on)TAIL)?|(?:quand|lorsque|d[èe]s que|le jour o[ùu])\\s+(?:je|j'|on)\\s*(?:y\\s+)?(?:vais|irai|passe|passerai|serai|suis|va|ira|retourne|retournerai)TAIL|(?:for )?next time(?:\\s+(?:i|we)\\s+TAIL)?|when(?:ever)?\\s+(?:i|we)(?:'m|\\s+(?:go|am|get|are))TAIL)"
         .replacingOccurrences(of: "TAIL", with: "\\b(?:(?:\\s*\\p{L}+)?\\s+faire\\s+(?:les|des|mes)\\s+courses|[^,.;]*?(?=\\s+(?:\\(V)|je dois|il faut|n'oublie)(?![\\p{L}])|\\s*[,.;]|\\s*$))".replacingOccurrences(of: "\\(V)", with: verbs))
@@ -73,7 +90,7 @@ enum WhenParser {
         let anyDay = dayNames.map { $0.0 }.joined(separator: "|")
         if let g = take("\(B)(?:tous les|chaque|every)\\s+((?:(?:\(anyDay))s?(?:\\s*,\\s*|\\s+(?:et|and)\\s+(?:les\\s+)?)?)+)\(E)") {
             for (p, n) in dayNames where g[1].range(of: p, options: [.regularExpression, .caseInsensitive]) != nil { out.weekdays.append(n) }
-        } else if take("\(B)(?:tous les jours|chaque jour|every ?day)\(E)") != nil { out.weekdays = Array(1...7) }
+        } else if take("\(B)(?:tous les jours|chaque jour|every ?day|(?:\\d|une|deux|trois|quatre) fois par jour|(?:once|twice|(?:\\d|two|three|four) times) (?:a|per) day)\(E)") != nil { out.weekdays = Array(1...7) }
 
         // Day
         var day: Date?, part = "", weekday: Int?

@@ -36,9 +36,9 @@ struct ContentView: View {
             .onChange(of: voice.text) { _, t in if !t.isEmpty { text = t } }
             .onChange(of: voice.problem) { _, t in if !t.isEmpty { store.message = t } }
             .sheet(item: $editing) { Editor(item: $0).environmentObject(store) }
-            .sheet(isPresented: Binding(get: { page > 0 }, set: { if !$0 { page = 0 } })) { NavigationStack { if page == 1 { BackupView() } else { PlacesView() } }.environmentObject(store) }
+            .sheet(isPresented: Binding(get: { page > 0 }, set: { if !$0 { page = 0 } })) { NavigationStack { Group { if page == 1 { BackupView() } else if page == 2 { PlacesView() } else { PickView() } }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { page = 0 } } } }.environmentObject(store) }
             .sheet(item: $writing) { MailView(item: $0).environmentObject(store) }
-            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.alarm } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true }; if a.contains("-backup") || a.contains("-places") { page = a.contains("-backup") ? 1 : 2 } } }
+            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.alarm } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true }; if a.contains("-pick") { page = 3 }; if a.contains("-backup") || a.contains("-places") { page = a.contains("-backup") ? 1 : 2 } } }
             .sheet(isPresented: $settings) { SettingsView(lang: $lang).environmentObject(store) }
     }
 
@@ -122,6 +122,13 @@ struct ContentView: View {
         let names = [L("Late", "En retard"), L("Today", "Aujourd'hui"), L("Tomorrow", "Demain"), L("Later", "Plus tard"), L("Any time", "Sans date"), L("No hurry", "Pas pressé")]
         let done = store.items.filter { $0.kind == tab && $0.done }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
         return List {
+            if tab == .todo, store.calendarOn || store.demo, !store.calendarAll {
+                Button { page = 3 } label: { HStack(spacing: 12) {
+                    Image(systemName: "calendar.badge.plus").font(.system(size: 21)).foregroundStyle(ink).frame(width: 36, height: 40)
+                    Text(L("Choose from my calendar", "Choisir dans mon calendrier")).fontWeight(.medium).foregroundStyle(ink); Spacer()
+                    if store.newEvents > 0 { Text(L("\(store.newEvents) new", store.newEvents > 1 ? "\(store.newEvents) nouveaux" : "1 nouveau")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary) }
+                }.contentShape(.rect) }.buttonStyle(.plain).listRowInsets(.init(top: 3, leading: 14, bottom: 3, trailing: 16)).alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
+            }
             if open.isEmpty, tab == .groceries || store.events.isEmpty { ContentUnavailableView(tab == .todo ? L("All clear", "Tout est fait") : L("Your list is empty", "Ta liste est vide"), systemImage: tab == .todo ? "checkmark.circle" : "basket", description: Text(L("Type or dictate above.", "Écris ou dicte au-dessus."))).listRowSeparator(.hidden) }
             if tab == .groceries {
                 ForEach(open.filter { !$0.calm }) { row($0) }

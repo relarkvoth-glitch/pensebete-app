@@ -27,6 +27,17 @@ t("appeler le garage lundi à midi", "Appeler le garage", "2026-12-28 12:00")
 t("Me réveiller tous les mardis et vendredis à 5h50", "Me réveiller", "2026-12-29 05:50", alarm: true, days: [3, 6])
 t("prendre mes clés", "Prendre mes clés", nil)
 t("lire 3 pages", "Lire 3 pages", nil)
+func x(_ s: String, _ title: String, _ dates: [String]) {
+    let r = WhenParser.expand(s).map { WhenParser.parse($0, now: now, calendar: cal) }, d = r.map { $0.date.map(f.string(from:)) ?? "-" }
+    if d != dates || r.contains(where: { $0.title != title }) { bad += 1; print("FAIL \(s)\n  got  \(r.map(\.title)) | \(d)\n  want \(title) | \(dates)") }
+}
+x("arroser les plantes tous les jours à 9h et à 20h", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes 2 fois par jour à 9h et 20h", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes deux fois par jour", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("water the plants every day at 9am and 8pm", "Water the plants", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("water the plants every day at 8:30, 14:00 and 20:15", "Water the plants", ["2026-12-28 08:30", "2026-12-28 14:00", "2026-12-27 20:15"])
+x("arroser les plantes tous les jours à midi", "Arroser les plantes", ["2026-12-28 12:00"])
+x("appeler le garage demain à 10h", "Appeler le garage", ["2026-12-28 10:00"])
 func h(_ s: String, _ title: String, _ calm: Bool, _ date: String? = nil) {
     let r = WhenParser.parse(s, now: now, calendar: cal), d = r.date.map(f.string(from:))
     if r.title != title || r.someday != calm || d != date { bad += 1; print("FAIL \(s)\n  got  \(r.title) | \(r.someday) | \(d ?? "-")\n  want \(title) | \(calm) | \(date ?? "-")") }

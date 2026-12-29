@@ -47,6 +47,9 @@ struct Item: Identifiable, Codable, Equatable {
     @AppStorage("calendarOn") var calendarOn = false { didSet { readCalendar() } }
     @AppStorage("eventLead") var eventLead = 30 { didSet { sync() } }
     @Published var events: [Event] = []
+    @Published var upcoming: [Event] = []
+    @Published var newEvents = 0
+    @AppStorage("calendarAll") var calendarAll = false { didSet { choose() } }
     @AppStorage("snooze") var snooze = 10 { didSet { sync() } }
 
     private let file = URL.documentsDirectory.appending(path: "items.json")
@@ -60,8 +63,9 @@ struct Item: Identifiable, Codable, Equatable {
         }
         if !demo, let d = UserDefaults.standard.data(forKey: "places"), let p = try? JSONDecoder().decode([Place].self, from: d) { places = p }
         loading = false
-        if demo { events = Store.sampleEvents } else {
-            if calendarOn { events = CalendarBox.read() }
+        if demo { events = Store.sampleEvents; upcoming = events; newEvents = 2 } else {
+            if calendarOn { upcoming = CalendarBox.read(); filterEvents() }
+            roll()
             NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { _ in MainActor.assumeIsolated { Store.shared.readCalendar() } }
         }
     }
@@ -69,13 +73,32 @@ struct Item: Identifiable, Codable, Equatable {
     /// Reads the calendar again, then sets the reminders and the widget.
     func readCalendar() {
         guard !demo else { return }
-        events = calendarOn ? CalendarBox.read() : []; share(); sync()
+        upcoming = calendarOn ? CalendarBox.read() : []; choose()
     }
-    func hide(_ e: Event) { CalendarBox.seen.insert(e.id); events.removeAll { $0.id == e.id }; share(); sync() }
+    func choose() { guard !demo else { return }; filterEvents(); share(); sync() }
+    private func filterEvents() {
+        let gone = CalendarBox.seen, pick = CalendarBox.picked, known = CalendarBox.known, end = Calendar.current.date(byAdding: .day, value: 9, to: Calendar.current.startOfDay(for: Date()))!
+        events = upcoming.filter { !gone.contains($0.id) && (calendarAll ? $0.start < end : pick.contains($0.series) || pick.contains($0.once)) }
+        newEvents = calendarAll ? 0 : Set(upcoming.map(\.series)).subtracting(known).subtracting(pick).count
+    }
+    func reviewed(_ e: [Event]) { guard !demo else { return }; CalendarBox.known.formUnion(e.map(\.series)); filterEvents() }
+
+    /// A repeating reminder left unticked moves on to its latest time, instead of staying days behind.
+    func roll() {
+        var a = items
+        for i in a.indices where !a[i].done && !a[i].weekdays.isEmpty { while let d = a[i].date, let n = Store.step(d, a[i].weekdays), n <= Date() { a[i].date = n } }
+        if a != items { items = a }
+    }
+    static func step(_ d: Date, _ days: [Int]) -> Date? {
+        let c = Calendar.current
+        for n in 1...7 { if let x = c.date(byAdding: .day, value: n, to: d), days.contains(c.component(.weekday, from: x)) { return x } }
+        return nil
+    }
+    func hide(_ e: Event) { if CalendarBox.picked.contains(e.once) { CalendarBox.picked.remove(e.once) } else { CalendarBox.seen.insert(e.id) }; choose() }
 
     static var sampleEvents: [Event] {
         let c = Calendar.current, t = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: Date()))!
-        return [Event(id: "1", title: L("Dentist", "Dentiste"), start: t.addingTimeInterval(14 * 3600), end: t.addingTimeInterval(15 * 3600), place: "Rue Haute 12", color: 0xE5432D), Event(id: "2", title: L("Sam's birthday", "Anniversaire de Sam"), start: t.addingTimeInterval(86400), end: t.addingTimeInterval(2 * 86400), allDay: true, color: 0x9B59B6)]
+        return [Event(id: "1", title: L("Dentist", "Dentiste"), start: t.addingTimeInterval(14 * 3600), end: t.addingTimeInterval(15 * 3600), place: "Rue Haute 12", color: 0xE5432D, series: "a", calendar: "Perso"), Event(id: "2", title: L("Sam's birthday", "Anniversaire de Sam"), start: t.addingTimeInterval(86400), end: t.addingTimeInterval(2 * 86400), allDay: true, color: 0x9B59B6, series: "b", repeats: true, calendar: "Anniversaires")]
     }
 
     var saved: Saved { Saved(items: items, places: places) }
@@ -133,7 +156,7 @@ struct Item: Identifiable, Codable, Equatable {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }
         if tab == .groceries { let c = WhenParser.hurry(text), n = addGroceries(WhenParser.groceries(c.text), calm: c.someday); message = n == 0 ? L("Already on your list.", "Déjà sur ta liste.") : c.someday ? L("\(n) kept for next time.", "\(n) pour la prochaine fois.") : L("\(n) added.", n > 1 ? "\(n) ajoutés." : "1 ajouté."); return }
         message = L("One moment…", "Un instant…")
-        let parts = await Splitter.split(text)
+        let parts = await Splitter.split(text).flatMap(WhenParser.expand)
         var said: [String] = [], bought = 0, plain = 0, calm = false
         for part in parts {
             let p = WhenParser.parse(part)
