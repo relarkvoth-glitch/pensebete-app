@@ -199,6 +199,20 @@ enum WhenParser {
         let a = groceries(String(title[r.upperBound...])); return a.isEmpty ? nil : a
     }
 
+    /// "Je n'ai pas trouvé le lait et les piles" gives the things to look for again.
+    static func missing(_ text: String, strict: Bool) -> [String]? {
+        let t = text.replacingOccurrences(of: "’", with: "'"), opt: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        guard let r = t.range(of: "^\\s*(?:(?:je |j')?(?:n')?(?:ai |avais )?pas (?:pu )?trouv(?:é|er)|il n'y (?:a|avait) (?:pas|plus)|(?:i )?(?:didn't|did not|couldn't|could not|can't) (?:find|get))\\s+", options: opt) else { return nil }
+        let rest = String(t[r.upperBound...])
+        if strict, rest.range(of: "^(?:du|des|de|d'|le|la|les|l'|the|any)(?:\\s|(?<='))", options: opt) == nil { return nil }
+        let a = groceries(rest).map { x -> String in
+            let y = x.replacingOccurrences(of: "^(?:de\\s+|d'|any\\s+)", with: "", options: opt); return y.prefix(1).uppercased() + y.dropFirst()
+        }.filter { !$0.isEmpty }
+        return a.isEmpty ? nil : a
+    }
+    /// The same thing written two ways: "Piles" and "pile", "Café" and "cafe".
+    static func key(_ s: String) -> String { let k = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).trimmingCharacters(in: .whitespaces); return k.count > 3 && k.hasSuffix("s") ? String(k.dropLast()) : k }
+
     static func groceries(_ text: String) -> [String] {
         var t = text.replacingOccurrences(of: "’", with: "'")
         t = clean(t).replacingOccurrences(of: "^(?:acheter|ach[èe]te|buy|get)\\s+", with: "", options: [.regularExpression, .caseInsensitive])

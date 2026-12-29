@@ -73,7 +73,7 @@ struct SnoozeIntent: LiveActivityIntent {
         if checkOn {
             for n in 0..<8 {
                 guard let day = c.date(byAdding: .day, value: n, to: now), let at = c.date(bySettingHour: checkMinutes / 60, minute: checkMinutes % 60, second: 0, of: day), at > now else { continue }
-                let due = open.filter { ($0.date ?? .distantPast) < at && (!$0.calm || c.component(.weekday, from: at) == 7) }
+                let due = open.filter { ($0.date ?? .distantPast) < at && (!$0.calm || c.component(.weekday, from: at) == 7) && !($0.missing.map { c.isDate($0, inSameDayAs: at) } ?? false) }
                 if let body = question(due) { wanted.append((at, "check.\(n)", L("Before you forget", "Avant d'oublier"), body, nil)) }
             }
         }
@@ -102,9 +102,10 @@ struct SnoozeIntent: LiveActivityIntent {
 
     private func question(_ open: [Item]) -> String? {
         func list(_ a: [Item]) -> String { a.prefix(4).map(\.text).joined(separator: ", ") + (a.count > 4 ? L(" and \(a.count - 4) more", " et \(a.count - 4) de plus") : "") }
-        let buy = open.filter { $0.kind == .groceries }, todo = open.filter { $0.kind == .todo }
+        let buy = open.filter { $0.kind == .groceries && $0.missing == nil }, again = open.filter { $0.kind == .groceries && $0.missing != nil }, todo = open.filter { $0.kind == .todo }
         var s: [String] = []
         if !buy.isEmpty { s.append(L("Did you get: ", "Tu as pris : ") + list(buy) + L("?", " ?")) }
+        if !again.isEmpty { s.append(L("Not found last time: ", "Pas trouvé la dernière fois, à reprendre : ") + list(again) + ".") }
         if !todo.isEmpty { s.append(L("Still to do: ", "Encore à faire : ") + list(todo) + ".") }
         return s.isEmpty ? nil : s.joined(separator: "\n")
     }

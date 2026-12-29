@@ -34,7 +34,7 @@ jobs:
           xcrun simctl install $D ds/Build/Products/Debug-iphonesimulator/PenseBete.app
           shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $D com.relarkvoth.pensebete "$@"; sleep ${W:-14}; xcrun simctl io $D screenshot full.png; sips -Z 1100 full.png --out out/$n.png > /dev/null; }
           shot todo -demo -AppleLanguages "(fr)"; W=45
-          shot pick -demo -pick -AppleLanguages "(fr)"; shot settings -demo -settings -AppleLanguages "(fr)"; shot widget -demo -widget -AppleLanguages "(fr)"
+          shot groceries -demo -groceries -AppleLanguages "(fr)"; shot settings -demo -settings -AppleLanguages "(fr)"; shot widget -demo -widget -AppleLanguages "(fr)"
       - name: Report
         if: always()
         run: |

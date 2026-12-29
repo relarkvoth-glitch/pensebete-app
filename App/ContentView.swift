@@ -44,7 +44,7 @@ struct ContentView: View {
 
     private var open: [Item] { store.items.filter { $0.kind == tab && !$0.done } }
     private var title: String {
-        if tab == .groceries { let n = open.filter { !$0.calm }.count; return n == 0 ? L("Nothing to buy", "Rien à acheter") : L("\(n) to buy", "\(n) à acheter") }
+        if tab == .groceries { let n = open.filter { !$0.calm && $0.missing == nil }.count; return n == 0 ? L("Nothing to buy", "Rien à acheter") : L("\(n) to buy", "\(n) à acheter") }
         let late = open.filter { group($0) == 0 }.count, today = open.filter { group($0) == 1 }.count
         if late > 0 { return L("\(late) late", "\(late) en retard") }
         let meet = store.events.filter { Calendar.current.isDateInToday($0.shown) }.count
@@ -81,7 +81,7 @@ struct ContentView: View {
     }
 
     private func tabButton(_ k: Kind, _ name: String) -> some View {
-        let n = store.items.filter { $0.kind == k && !$0.done && !$0.calm }.count
+        let n = store.items.filter { $0.kind == k && !$0.done && !$0.calm && $0.missing == nil }.count
         return Button { tab = k; store.message = "" } label: { Text(name + (n > 0 ? "  \(n)" : "")).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 42).foregroundStyle(tab == k ? .black : .white).background(tab == k ? .white : .clear, in: .rect(cornerRadius: 11)) }
             .accessibilityAddTraits(tab == k ? .isSelected : [])
     }
@@ -131,8 +131,12 @@ struct ContentView: View {
             }
             if open.isEmpty, tab == .groceries || store.events.isEmpty { ContentUnavailableView(tab == .todo ? L("All clear", "Tout est fait") : L("Your list is empty", "Ta liste est vide"), systemImage: tab == .todo ? "checkmark.circle" : "basket", description: Text(L("Type or dictate above.", "Écris ou dicte au-dessus."))).listRowSeparator(.hidden) }
             if tab == .groceries {
-                ForEach(open.filter { !$0.calm }) { row($0) }
-                let next = open.filter(\.calm)
+                ForEach(open.filter { !$0.calm && $0.missing == nil }) { row($0) }
+                let again = open.filter { $0.missing != nil }, next = open.filter { $0.calm && $0.missing == nil }
+                if !again.isEmpty { Section { ForEach(again) { row($0) } } header: { HStack {
+                    Text(L("Not found, to get again", "Pas trouvé, à reprendre")).font(.subheadline.bold()).foregroundStyle(.orange); Spacer()
+                    if next.isEmpty { Button(L("I'm going today", "J'y vais aujourd'hui")) { withAnimation { store.goShopping() } }.font(.subheadline.weight(.semibold)).foregroundStyle(ink).buttonStyle(.borderless).frame(minHeight: 36) }
+                }.textCase(nil) } }
                 if !next.isEmpty { Section { ForEach(next) { row($0) } } header: { HStack {
                     Text(L("For next time", "Pour la prochaine fois")).font(.subheadline.bold()).foregroundStyle(.primary); Spacer()
                     Button(L("I'm going today", "J'y vais aujourd'hui")) { withAnimation { store.goShopping() } }.font(.subheadline.weight(.semibold)).foregroundStyle(ink).buttonStyle(.borderless).frame(minHeight: 36)
@@ -159,6 +163,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(i.text).strikethrough(i.done).foregroundStyle(i.done ? .secondary : .primary).fontWeight(.medium)
                     if let d = i.date, !i.done { HStack(spacing: 5) { Image(systemName: i.alarm ? "alarm.fill" : "bell").font(.footnote); Text(when(d) + (i.weekdays.isEmpty ? "" : L(", repeats", ", se répète"))) }.font(.subheadline).foregroundStyle(i.alarm ? AnyShapeStyle(ink) : AnyShapeStyle(.secondary)) }
+                    if let m = i.missing, !i.done { Text(L("Not found ", "Pas trouvé ") + dayText(m).lowercasedFirst).font(.subheadline).foregroundStyle(.secondary) }
                     if !i.note.isEmpty { Text(i.note).font(.subheadline).foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain)
@@ -166,7 +171,9 @@ struct ContentView: View {
         }
         .alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
         .listRowInsets(.init(top: 5, leading: 14, bottom: 5, trailing: 16))
-        .swipeActions(edge: .leading) { if !i.done { Button(i.calm ? L("Now", "Maintenant") : L("No hurry", "Pas pressé")) { withAnimation { store.setCalm(i.id, !i.calm) } }.tint(i.calm ? .blue : .gray) } }
+        .contextMenu { if i.kind == .groceries, !i.done { Button { withAnimation { store.setMissing(i.id, i.missing == nil) } } label: { Label(i.missing == nil ? L("Not found", "Pas trouvé") : L("Back on the list", "Remettre dans la liste"), systemImage: i.missing == nil ? "questionmark.circle" : "arrow.uturn.backward") } } }
+        .swipeActions(edge: .leading) { if !i.done, i.kind == .groceries { Button(i.missing == nil ? L("Not found", "Pas trouvé") : L("Back on the list", "Remettre")) { withAnimation { store.setMissing(i.id, i.missing == nil) } }.tint(i.missing == nil ? .orange : .blue) }
+            if !i.done, i.missing == nil { Button(i.calm ? L("Now", "Maintenant") : L("No hurry", "Pas pressé")) { withAnimation { store.setCalm(i.id, !i.calm) } }.tint(i.calm ? .blue : .gray) } }
         .swipeActions { Button(L("Delete", "Supprimer"), role: .destructive) { store.delete(i.id) } }
     }
 }
