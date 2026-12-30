@@ -38,7 +38,7 @@ struct ContentView: View {
             .sheet(item: $editing) { Editor(item: $0).environmentObject(store) }
             .sheet(isPresented: Binding(get: { page > 0 }, set: { if !$0 { page = 0 } })) { NavigationStack { Group { if page == 1 { BackupView() } else if page == 2 { PlacesView() } else { PickView() } }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { page = 0 } } } }.environmentObject(store) }
             .sheet(item: $writing) { MailView(item: $0).environmentObject(store) }
-            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.alarm } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true }; if a.contains("-pick") { page = 3 }; if a.contains("-backup") || a.contains("-places") { page = a.contains("-backup") ? 1 : 2 } } }
+            .onAppear { let a = ProcessInfo.processInfo.arguments; if store.demo { if a.contains("-edit") { editing = store.items.first { $0.monthly != nil } }; if a.contains("-mail") { writing = store.items.first { $0.isMail } }; if a.contains("-settings") { settings = true }; if a.contains("-pick") { page = 3 }; if a.contains("-backup") || a.contains("-places") { page = a.contains("-backup") ? 1 : 2 } } }
             .sheet(isPresented: $settings) { SettingsView(lang: $lang).environmentObject(store) }
     }
 
@@ -162,7 +162,7 @@ struct ContentView: View {
             Button { editing = i } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(i.text).strikethrough(i.done).foregroundStyle(i.done ? .secondary : .primary).fontWeight(.medium)
-                    if let d = i.date, !i.done { HStack(spacing: 5) { Image(systemName: i.alarm ? "alarm.fill" : "bell").font(.footnote); Text(when(d) + (i.weekdays.isEmpty ? "" : L(", repeats", ", se répète"))) }.font(.subheadline).foregroundStyle(i.alarm ? AnyShapeStyle(ink) : AnyShapeStyle(.secondary)) }
+                    if let d = i.date, !i.done { HStack(spacing: 5) { Image(systemName: i.alarm ? "alarm.fill" : "bell").font(.footnote); Text(when(d) + (i.monthly != nil ? L(", every month", ", chaque mois") : i.weekdays.isEmpty ? "" : L(", repeats", ", se répète"))) }.font(.subheadline).foregroundStyle(i.alarm ? AnyShapeStyle(ink) : AnyShapeStyle(.secondary)) }
                     if let m = i.missing, !i.done { Text(L("Not found ", "Pas trouvé ") + dayText(m).lowercasedFirst).font(.subheadline).foregroundStyle(.secondary) }
                     if !i.note.isEmpty { Text(i.note).font(.subheadline).foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
@@ -200,16 +200,20 @@ struct Editor: View {
                         if item.alarm { Picker(L("Ring again after", "Resonner après"), selection: $item.snooze) {
                             Text(L("Usual (\(store.snooze == 0 ? "never" : "\(store.snooze) min"))", "Habituel (\(store.snooze == 0 ? "jamais" : "\(store.snooze) min"))")).tag(Int?.none)
                             ForEach([5, 10, 15], id: \.self) { Text("\($0) min").tag(Int?.some($0)) }; Text(L("Never", "Jamais")).tag(Int?.some(0)) } }
-                        VStack(alignment: .leading, spacing: 8) {
+                        Toggle(L("Every month", "Chaque mois"), isOn: Binding(get: { item.monthly != nil }, set: { on in let d = Calendar.current.component(.day, from: date); item.monthly = on ? Monthly(from: d, to: d) : nil; if on { item.weekdays = [] } }))
+                        if let m = item.monthly {
+                            Picker(L("From day", "À partir du"), selection: Binding(get: { m.from }, set: { item.monthly?.from = $0 })) { ForEach(1..<32, id: \.self) { Text("\($0)").tag($0) } }
+                            Picker(L("To day", "Jusqu'au"), selection: Binding(get: { m.to }, set: { item.monthly?.to = $0 })) { ForEach(1..<32, id: \.self) { Text("\($0)").tag($0) } }
+                        } else { VStack(alignment: .leading, spacing: 8) {
                             Text(L("Repeat", "Répéter"))
                             HStack(spacing: 6) { ForEach([2, 3, 4, 5, 6, 7, 1], id: \.self) { d in
                                 let on = item.weekdays.contains(d)
                                 Button { if on { item.weekdays.removeAll { $0 == d } } else { item.weekdays = (item.weekdays + [d]).sorted() } } label: { Text((french ? ["D", "L", "M", "M", "J", "V", "S"] : ["S", "M", "T", "W", "T", "F", "S"])[d - 1]).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 40).foregroundStyle(on ? Color.white : .primary).background(on ? Color.blueBand : Color(.tertiarySystemFill), in: .circle) }
                                     .buttonStyle(.plain).accessibilityLabel(Calendar.current.weekdaySymbols[d - 1]).accessibilityAddTraits(on ? .isSelected : [])
                             } }
-                        }
+                        } }
                     }
-                } footer: { if remind { Text(date <= Date() && item.weekdays.isEmpty ? L("This time has passed.", "Cette heure est passée.") : L("You're asked again after 30 minutes and 2 hours, until you tick it.", "On te redemande après 30 minutes puis 2 heures, tant que ce n'est pas coché.")) } }
+                } footer: { if remind { Text(item.monthly != nil ? L("Reminds you every day of the period, until you tick it.", "Te le rappelle chaque jour de la période, tant que ce n'est pas coché.") : date <= Date() && item.weekdays.isEmpty ? L("This time has passed.", "Cette heure est passée.") : L("You're asked again after 30 minutes and 2 hours, until you tick it.", "On te redemande après 30 minutes puis 2 heures, tant que ce n'est pas coché.")) } }
                 Section { TextField(L("Note", "Note"), text: $item.note, axis: .vertical) }
                 Section { Button(L("Delete", "Supprimer"), role: .destructive) { store.delete(item.id); dismiss() } }
             }
@@ -217,7 +221,8 @@ struct Editor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "Annuler")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(L("Save", "Enregistrer")) {
-                    var x = item; x.date = remind ? date : nil; x.alarm = remind && item.alarm; if remind { x.someday = nil }; if !remind { x.weekdays = [] }
+                    var x = item; x.date = remind ? date : nil; x.alarm = remind && item.alarm; if remind { x.someday = nil }; if !remind { x.weekdays = []; x.monthly = nil }
+                    if remind, var m = x.monthly { let c = Calendar.current; m.hour = c.component(.hour, from: date); m.minute = c.component(.minute, from: date); if m != x.monthly || date <= Date() || store.items.first(where: { $0.id == x.id })?.monthly == nil { x.date = m.first(Date()) }; x.monthly = m }
                     if remind, !x.weekdays.isEmpty, date <= Date() || !x.weekdays.contains(Calendar.current.component(.weekday, from: date)) { x.date = Store.next(date, x.weekdays) }
                     if let n = store.items.firstIndex(where: { $0.id == x.id }) { store.items[n] = x }; dismiss()
                 }.disabled(item.text.trimmingCharacters(in: .whitespaces).isEmpty) }

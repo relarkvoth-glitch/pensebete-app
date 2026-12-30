@@ -27,6 +27,8 @@ struct Item: Identifiable, Codable, Equatable {
     var someday: Bool?
     /// When the shop did not have it. Asked about again from the next day.
     var missing: Date?
+    var monthly: Monthly?
+    var returns: Bool { !weekdays.isEmpty || monthly != nil }
     /// No date and no hurry: left out of the daily question, except on Saturday.
     var calm: Bool { someday == true && date == nil }
 
@@ -88,6 +90,7 @@ struct Item: Identifiable, Codable, Equatable {
     /// A repeating reminder left unticked moves on to its latest time, instead of staying days behind.
     func roll() {
         var a = items
+        for i in a.indices where !a[i].done { if let m = a[i].monthly { while let d = a[i].date, m.next(after: d) <= Date() { a[i].date = m.next(after: d) } } }
         for i in a.indices where !a[i].done && !a[i].weekdays.isEmpty { while let d = a[i].date, let n = Store.step(d, a[i].weekdays), n <= Date() { a[i].date = n } }
         if a != items { items = a }
     }
@@ -165,7 +168,7 @@ struct Item: Identifiable, Codable, Equatable {
             let p = WhenParser.parse(part)
             if p.date == nil, !p.alarm, let buy = WhenParser.shopping(p.title) { bought += addGroceries(buy, calm: p.someday); calm = calm || p.someday; continue }
             let title = p.title.isEmpty ? (p.alarm ? L("Alarm", "Alarme") : part) : p.title
-            items.append(Item(text: title, date: p.date, alarm: p.alarm && p.date != nil, weekdays: p.weekdays, someday: p.someday && p.date == nil ? true : nil)); calm = calm || p.someday && p.date == nil
+            items.append(Item(text: title, date: p.date, alarm: p.alarm && p.date != nil, weekdays: p.weekdays, someday: p.someday && p.date == nil ? true : nil, monthly: p.monthly)); calm = calm || p.someday && p.date == nil
             if let d = p.date { said.append((p.alarm ? L("Alarm ", "Alarme ") : L("Reminder ", "Rappel ")) + when(d).lowercasedFirst) } else { plain += 1 }
         }
         if bought > 0 { said.append(L("\(bought) added to groceries", "\(bought) dans les courses")) }
@@ -200,13 +203,17 @@ struct Item: Identifiable, Codable, Equatable {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         // A repeating item moves on to its next day instead of closing.
         Scheduler.shared.cancelSnooze(id.uuidString)
+        if !items[i].done, let m = items[i].monthly, let d = items[i].date {
+            var n = m.next(after: d); while n <= Date() { n = m.next(after: n) }
+            items[i].date = n; message = L("Done. Next: ", "Fait. Prochaine fois : ") + when(n).lowercasedFirst; return
+        }
         if !items[i].done, !items[i].weekdays.isEmpty, let d = items[i].date {
             items[i].date = Store.next(d, items[i].weekdays); message = L("Done. Next: ", "Fait. Prochaine fois : ") + when(items[i].date!).lowercasedFirst; return
         }
         items[i].done.toggle(); items[i].doneAt = items[i].done ? Date() : nil; if items[i].done { items[i].missing = nil }
     }
     func later(_ id: UUID, by s: TimeInterval) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].date = Date().addingTimeInterval(s); items[i].alarm = false } }
-    func setCalm(_ id: UUID, _ on: Bool) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].someday = on ? true : nil; items[i].missing = nil; if on { items[i].date = nil; items[i].alarm = false; items[i].weekdays = [] } } }
+    func setCalm(_ id: UUID, _ on: Bool) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].someday = on ? true : nil; items[i].missing = nil; if on { items[i].date = nil; items[i].alarm = false; items[i].weekdays = []; items[i].monthly = nil } } }
     /// "I'm going today": everything kept for next time joins the list.
     func goShopping() { var a = items; for i in a.indices where a[i].kind == .groceries && !a[i].done && (a[i].calm || a[i].missing != nil) { a[i].someday = nil; a[i].missing = nil }; items = a }
     func delete(_ id: UUID) { items.removeAll { $0.id == id } }
@@ -221,7 +228,7 @@ struct Item: Identifiable, Codable, Equatable {
         let c = Calendar.current, t = c.startOfDay(for: Date())
         func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { c.date(bySettingHour: h, minute: m, second: 0, of: c.date(byAdding: .day, value: d, to: t)!)! }
         return [Item(text: L("Call the garage", "Appeler le garage"), date: at(-1, 17)), Item(text: L("Get up for a run", "Se lever pour courir"), date: at(1, 5, 50), alarm: true, weekdays: [3, 6]),
-                Item(text: L("Email the bank", "Écrire un mail à la banque"), date: at(1, 10), note: L("Ask for the statement", "Demander le relevé")), Item(text: L("Sort the photos", "Trier les photos")),
+                Item(text: L("Email the bank", "Écrire un mail à la banque"), date: at(1, 10), note: L("Ask for the statement", "Demander le relevé")), Item(text: L("Pay the water bill", "Payer l'eau"), date: Monthly(from: 30, to: 2).next(after: Date()), monthly: Monthly(from: 30, to: 2)), Item(text: L("Sort the photos", "Trier les photos")),
                 Item(text: L("Rice", "Riz"), kind: .groceries), Item(text: L("Milk", "Lait"), kind: .groceries), Item(text: L("Yogurt", "Yaourt"), kind: .groceries), Item(text: L("Batteries", "Piles"), kind: .groceries, someday: true), Item(text: L("Light bulb", "Ampoule"), kind: .groceries, someday: true), Item(text: L("Honey", "Miel"), kind: .groceries, missing: Date().addingTimeInterval(-86400)), Item(text: L("Repaint the shelf", "Repeindre l'étagère"), someday: true), Item(text: L("Bread", "Pain"), kind: .groceries, done: true, doneAt: Date())]
     }
 }
@@ -235,3 +242,4 @@ func dayText(_ d: Date) -> String {
 }
 func hour(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))) }
 func when(_ d: Date) -> String { dayText(d) + L(" at ", " à ") + hour(d) }
+func shortDay(_ d: Date) -> String { d.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: french ? "fr_BE" : "en_GB"))) }

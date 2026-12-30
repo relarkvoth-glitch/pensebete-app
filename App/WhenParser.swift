@@ -6,6 +6,7 @@ struct ParsedNote: Equatable {
     var date: Date?
     var alarm = false
     var someday = false        // no hurry: "la prochaine fois que je vais au magasin"
+    var monthly: Monthly?
     var weekdays: [Int] = []   // 1 = Sunday ... 7 = Saturday, for repeating alarms
 }
 
@@ -35,6 +36,7 @@ enum WhenParser {
         return [t]
     }
 
+    static let everyMonth = "(?:(?:(?:de |à |of )?(?:chaque mois|tous les mois|every month|each month))|(?:(?:une fois|once) )?(?:par mois|a month)|mensuellement|monthly)"
     static let generic = "(?:(?:mais )?(?:ce n'est |c'est |it's )?(?:pas|rien d'|not|no) ?(?:press[ée]e?|urgente?|urgent|rush)|sans urgence|(?<!dans )(?<!en )(?<!ici )un jour(?!\\s+(?:de|f[ée]ri[ée]|off|sur|par|ou))|someday|one day(?!\\s+(?:of|off|pass)))"
     static let going = "(?:(?:pour |à )?la prochaine fois(?:\\s+(?:que|qu')\\s*(?:je|j'|on)TAIL)?|(?:quand|lorsque|d[èe]s que|le jour o[ùu])\\s+(?:je|j'|on)\\s*(?:y\\s+)?(?:vais|irai|passe|passerai|serai|suis|va|ira|retourne|retournerai)TAIL|(?:for )?next time(?:\\s+(?:i|we)\\s+TAIL)?|when(?:ever)?\\s+(?:i|we)(?:'m|\\s+(?:go|am|get|are))TAIL)"
         .replacingOccurrences(of: "TAIL", with: "\\b(?:(?:\\s*\\p{L}+)?\\s+faire\\s+(?:les|des|mes)\\s+courses|[^,.;]*?(?=\\s+(?:\\(V)|je dois|il faut|n'oublie)(?![\\p{L}])|\\s*[,.;]|\\s*$))".replacingOccurrences(of: "\\(V)", with: verbs))
@@ -86,6 +88,19 @@ enum WhenParser {
         }
         if out.date != nil { out.title = clean(s); return out }
 
+        // Every month, on a day or during a period
+        let N = "(\\d{1,2})(?:er|st|nd|rd|th)?(?!\\d|\\s*[h:])", ofMonth = "(?:\\s+(?:du|de ce|of the|of)\\s+(?:next |following )?(?:mois|month)(?:\\s+(?:qui arrive|qui suit|suivant|prochain|d'apr[èe]s))?)?"
+        var span: (Int, Int)?
+        if let g = take("\(B)(?:tous les|every)\\s+\(N)\\s+(?:du mois|of the month)\(E)"), let d = Int(g[1]) { span = (d, d) }
+        else if take("\(B)\(everyMonth)\(E)") != nil {
+            if let g = take("\(B)(?:(?:genre|environ|plus ou moins)\\s+)?(?:entre|du|between|from)\\s+(?:le |the )?\(N)\\s+(?:et|au|and|to)\\s+(?:le |the )?\(N)\(ofMonth)\(E)"), let a = Int(g[1]), let b = Int(g[2]) { span = (a, b) }
+            else if take("\(B)(?:à la |en |la |at the )?(?:fin|dernier jour|end|last day)\(ofMonth)\(E)") != nil { span = (31, 31) }
+            else if take("\(B)(?:au |en |at the )?(?:d[ée]but|start|beginning)\(ofMonth)\(E)") != nil { span = (1, 1) }
+            else if let g = take("\(B)(?:(?:genre|vers)\\s+)?(?:le|on the|the)\\s+\(N)\(ofMonth)\(E)"), let d = Int(g[1]) { span = (d, d) }
+            else { let d = cal.component(.day, from: now); span = (d, d) }
+        }
+        if let s = span, (1...31).contains(s.0), (1...31).contains(s.1) { out.monthly = Monthly(from: s.0, to: s.1) }
+
         // Every Monday and Thursday
         let anyDay = dayNames.map { $0.0 }.joined(separator: "|")
         if let g = take("\(B)(?:tous les|chaque|every)\\s+((?:(?:\(anyDay))s?(?:\\s*,\\s*|\\s+(?:et|and)\\s+(?:les\\s+)?)?)+)\(E)") {
@@ -100,7 +115,7 @@ enum WhenParser {
         else if take("\(B)(?:ce soir|tonight|this evening)\(E)") != nil { day = start; part = "pm19" }
         else if take("\(B)(?:cet apr[èe]s[- ]midi|this afternoon)\(E)") != nil { day = start; part = "pm14" }
         else if take("\(B)(?:ce matin|this morning)\(E)") != nil { day = start; part = "am" }
-        if day == nil && out.weekdays.isEmpty {
+        if day == nil && out.weekdays.isEmpty && out.monthly == nil {
             for (p, n) in dayNames where take("\(B)(?:(?:on|ce|le|this|next)\\s+)?(?:\(p))(?:\\s+prochain)?\(E)") != nil {
                 weekday = n; let d = (n - cal.component(.weekday, from: now) + 7) % 7; day = addDays(d); break
             }
@@ -143,7 +158,10 @@ enum WhenParser {
             else if part.isEmpty, !alarm, (1...7).contains(x) { h = x + 12 }   // "at 5" means the afternoon
         }
 
-        if !out.weekdays.isEmpty {
+        if out.monthly != nil {
+            out.monthly!.hour = h ?? (part == "pm19" ? 19 : part == "pm14" ? 14 : 9); out.monthly!.minute = mi; out.weekdays = []
+            out.date = out.monthly!.first(now, cal)
+        } else if !out.weekdays.isEmpty {
             let hh = h ?? (part == "pm19" ? 19 : part == "pm14" ? 14 : 9)
             for n in 0...7 {
                 let d = addDays(n)

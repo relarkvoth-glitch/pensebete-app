@@ -46,12 +46,17 @@ struct SnoozeIntent: LiveActivityIntent {
         if !ok { trouble = L("Notifications are off, so reminders won't appear.", "Les notifications sont coupées : les rappels ne s'afficheront pas.") }
 
         var wanted: [(Date, String, String, String, UUID?)] = []
+        let c0 = Calendar.current
         for i in open { if let d = i.date {
             // A repeating reminder keeps coming for a week, ticked or not.
             var times = [d]; while !i.weekdays.isEmpty, times.count < 60, let n = Store.step(times.last!, i.weekdays), n < now.addingTimeInterval(7.5 * 86400) { times.append(n) }
             let q = L("Did you do it?", "C'est fait ?")
+            if let m = i.monthly { times = m.days(from: d); times.append(m.next(after: d)) }
+            let last = i.monthly.map { $0.end($0.period(of: d)) }
             for (k, t) in times.filter({ $0 > now.addingTimeInterval(-7200) }).enumerated() {
-                if !i.alarm || failed.contains(i.id) { wanted.append((t, "\(i.id).\(k).0", i.text, i.note, i.id)) }
+                if !i.alarm || failed.contains(i.id) || i.monthly != nil && t != d {
+                    let until = last.flatMap { e -> String? in i.monthly!.from == i.monthly!.to || t > e ? nil : c0.isDate(t, inSameDayAs: e) ? L("Last day.", "Dernier jour.") : L("Until ", "Jusqu'au ") + shortDay(e) + "." }
+                    wanted.append((t, "\(i.id).\(k).0", i.text, [until, i.note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "), i.id)) }
                 if k < 3 { wanted.append((t.addingTimeInterval(1800), "\(i.id).\(k).1", i.text, q, i.id)); wanted.append((t.addingTimeInterval(7200), "\(i.id).\(k).2", i.text, q, i.id)) }
             }
         } }
@@ -167,7 +172,7 @@ struct SnoozeIntent: LiveActivityIntent {
         await MainActor.run {
             let store = Store.shared
             guard let i = store.items.first(where: { $0.id == id }), !i.done else { return }
-            if action == "DONE" { store.toggle(id) } else if action == "LATER" || action == "SOON" { let s: TimeInterval = action == "SOON" ? 600 : 3600; if i.weekdays.isEmpty { store.later(id, by: s) } else { store.items.append(Item(text: i.text, date: Date().addingTimeInterval(s))) } }
+            if action == "DONE" { store.toggle(id) } else if action == "LATER" || action == "SOON" { let s: TimeInterval = action == "SOON" ? 600 : 3600; if !i.returns || i.monthly != nil { store.later(id, by: s) } else { store.items.append(Item(text: i.text, date: Date().addingTimeInterval(s))) } }
         }
         try? await Task.sleep(for: .seconds(2))   // leave time to save and reschedule in the background
     }

@@ -10,7 +10,7 @@ import FoundationModels
 enum Splitter {
     static func split(_ text: String) async -> [String] {
         let simple = WhenParser.clauses(text)
-        guard text.split(separator: " ").count > 8, WhenParser.expand(text).count == 1, case .available = SystemLanguageModel.default.availability else { return simple }
+        guard text.split(separator: " ").count > 8, WhenParser.expand(text).count == 1, text.range(of: WhenParser.everyMonth, options: [.regularExpression, .caseInsensitive]) == nil, case .available = SystemLanguageModel.default.availability else { return simple }
         let answer: [String]? = await withTaskGroup(of: [String]?.self) { g in
             g.addTask {
                 let s = LanguageModelSession(instructions: "You cut a short dictated note, in French or English, into separate tasks. Things to buy together stay in one task that starts with the verb. A purpose stays with its task.")

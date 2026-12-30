@@ -38,6 +38,23 @@ x("water the plants every day at 9am and 8pm", "Water the plants", ["2026-12-28 
 x("water the plants every day at 8:30, 14:00 and 20:15", "Water the plants", ["2026-12-28 08:30", "2026-12-28 14:00", "2026-12-27 20:15"])
 x("arroser les plantes tous les jours à midi", "Arroser les plantes", ["2026-12-28 12:00"])
 x("appeler le garage demain à 10h", "Appeler le garage", ["2026-12-28 10:00"])
+func m(_ s: String, _ title: String, _ from: Int, _ to: Int, _ date: String) {
+    let r = WhenParser.parse(s, now: now, calendar: cal), d = r.date.map(f.string(from:)) ?? "-"
+    if r.title != title || r.monthly?.from != from || r.monthly?.to != to || d != date { bad += 1; print("FAIL \(s)\n  got  \(r.title) | \(r.monthly.map { "\($0.from)-\($0.to)" } ?? "-") | \(d)\n  want \(title) | \(from)-\(to) | \(date)") }
+}
+m("je dois envoyer le relevé chaque mois à la banque genre entre le 30 et le 2 du mois qui arrive", "Envoyer le relevé à la banque", 30, 2, "2026-12-30 09:00")
+m("Envoyer par mail le relevé à la banque entre le 30 et le 2 de chaque mois", "Envoyer par mail le relevé à la banque", 30, 2, "2026-12-30 09:00")
+m("payer l'eau tous les mois du 25 au 28 à 18h", "Payer l'eau", 25, 28, "2026-12-27 18:00")
+m("arroser le cactus le 5 de chaque mois", "Arroser le cactus", 5, 5, "2027-01-05 09:00")
+m("payer l'eau tous les 1er du mois", "Payer l'eau", 1, 1, "2027-01-01 09:00")
+m("faire les comptes à la fin de chaque mois", "Faire les comptes", 31, 31, "2026-12-31 09:00")
+m("send the statement between the 30th and the 2nd of every month", "Send the statement", 30, 2, "2026-12-30 09:00")
+do {
+    let p = Monthly(from: 30, to: 2), at: (String) -> Date = { f.date(from: $0)! }, s: (Date) -> String = f.string(from:)
+    l([s(p.next(after: at("2026-12-30 09:00"), cal)), s(p.next(after: at("2027-01-02 21:00"), cal)), s(p.next(after: at("2027-01-30 09:00"), cal)), s(p.next(after: at("2027-03-01 12:00"), cal))], ["2027-01-30 09:00", "2027-01-30 09:00", "2027-02-28 09:00", "2027-03-30 09:00"])
+    l(p.days(from: at("2026-12-30 09:00"), cal).map(s), ["2026-12-30 09:00", "2026-12-31 09:00", "2027-01-01 09:00", "2027-01-02 09:00"])
+    l([s(p.first(at("2026-12-30 15:40"), cal)), s(p.first(at("2027-01-02 08:00"), cal)), s(p.first(at("2027-01-03 08:00"), cal))], ["2026-12-30 16:10", "2027-01-02 09:00", "2027-01-30 09:00"])
+}
 func h(_ s: String, _ title: String, _ calm: Bool, _ date: String? = nil) {
     let r = WhenParser.parse(s, now: now, calendar: cal), d = r.date.map(f.string(from:))
     if r.title != title || r.someday != calm || d != date { bad += 1; print("FAIL \(s)\n  got  \(r.title) | \(r.someday) | \(d ?? "-")\n  want \(title) | \(calm) | \(date ?? "-")") }
