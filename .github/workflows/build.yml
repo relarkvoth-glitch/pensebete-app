@@ -24,17 +24,6 @@ jobs:
           codesign -f -s - --entitlements App/PenseBete.entitlements "$P/PlugIns/PenseBeteWidget.appex"; codesign -f -s - --entitlements App/PenseBete.entitlements "$P"
           codesign -d --entitlements - "$P" 2>&1 | tail -8 >> out/setup.log; ls "$P/PlugIns" >> out/setup.log
           mkdir Payload; cp -R dd/Build/Products/Release-iphoneos/PenseBete.app Payload/; zip -qry PenseBete.ipa Payload; ls -l PenseBete.ipa | tee -a out/setup.log
-      - name: Pictures
-        if: success()
-        continue-on-error: true
-        timeout-minutes: 20
-        run: |
-          xcodebuild -project PenseBete.xcodeproj -scheme PenseBete -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || { grep error: sim.log | head > out/sim-errors.log; exit 1; }
-          D=$(xcrun simctl list devices available | grep -E "iPhone 17 \(" | tail -1 | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot $D; xcrun simctl bootstatus $D -b > /dev/null
-          xcrun simctl install $D ds/Build/Products/Debug-iphonesimulator/PenseBete.app
-          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $D com.relarkvoth.pensebete "$@"; sleep ${W:-14}; xcrun simctl io $D screenshot full.png; sips -Z 1100 full.png --out out/$n.png > /dev/null; }
-          shot todo -demo -AppleLanguages "(fr)"; W=45
-          shot edit -demo -edit -AppleLanguages "(fr)"; shot settings -demo -settings -AppleLanguages "(fr)"; shot widget -demo -widget -AppleLanguages "(fr)"
       - name: Report
         if: always()
         run: |
@@ -53,3 +42,22 @@ jobs:
           NOTE="$(git log -1 --pretty=%s)" python3 scripts/source.py
           cd src; git init -q -b source; git config user.name ci; git config user.email ci@users.noreply.github.com; git add -A; git commit -qm "1.0.$RUN"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/$REPO" source
+  pictures:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pictures
+        run: |
+          mkdir out; X=$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -1); sudo xcode-select -s "$X"
+          curl -fsSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp && /tmp/xcodegen/bin/xcodegen generate
+          xcodebuild -project PenseBete.xcodeproj -scheme PenseBete -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || { grep error: sim.log | head > out/sim-errors.log; exit 1; }
+          D=$(xcrun simctl list devices available | grep -E "iPhone 17 \(" | tail -1 | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot $D; xcrun simctl bootstatus $D -b > /dev/null
+          xcrun simctl install $D ds/Build/Products/Debug-iphonesimulator/PenseBete.app
+          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $D com.relarkvoth.pensebete "$@"; sleep ${W:-14}; xcrun simctl io $D screenshot full.png; sips -Z 1100 full.png --out out/$n.png > /dev/null; }
+          shot todo -demo -AppleLanguages "(fr)"; W=45
+          shot edit -demo -edit -AppleLanguages "(fr)"; shot settings -demo -settings -AppleLanguages "(fr)"; shot widget -demo -widget -AppleLanguages "(fr)"
+      - if: always()
+        run: |
+          echo "${{ github.sha }}" > out/status.txt; cd out; git init -q -b ci-shots; git config user.name ci; git config user.email ci@users.noreply.github.com; git add -A; git commit -qm shots
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
