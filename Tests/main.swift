@@ -38,6 +38,30 @@ x("water the plants every day at 9am and 8pm", "Water the plants", ["2026-12-28 
 x("water the plants every day at 8:30, 14:00 and 20:15", "Water the plants", ["2026-12-28 08:30", "2026-12-28 14:00", "2026-12-27 20:15"])
 x("arroser les plantes tous les jours à midi", "Arroser les plantes", ["2026-12-28 12:00"])
 x("appeler le garage demain à 10h", "Appeler le garage", ["2026-12-28 10:00"])
+x("je dois arroser les plantes 2 fois par jour", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes 2x par jour", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes 2x/jour à 9h et 20h", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes une fois à 9h et une fois à 20h parce que je dois le faire 2 fois par jour", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes matin et soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes deux fois par jour, matin et soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes tous les jours matin et soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes tous les matins et tous les soirs", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes tous les jours à 9h du matin et 8h du soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes tous les jours à 9h le matin et à 20h le soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes matin et soir à 9h et à 20h", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes une fois le matin et une fois le soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("2 fois par jour arroser les plantes", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("tous les jours à 9h et 20h arroser les plantes", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes tous les jours à 9h00 et à 20h00", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("rappelle-moi d'arroser les plantes deux fois par jour à 9h et à 20h", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("water the plants every morning and evening", "Water the plants", ["2026-12-28 09:00", "2026-12-27 20:00"])
+x("arroser les plantes tous les matins", "Arroser les plantes", ["2026-12-28 09:00"])
+x("arroser les plantes tous les soirs à 21h", "Arroser les plantes", ["2026-12-27 21:00"])
+x("arroser les plantes matin, midi et soir", "Arroser les plantes", ["2026-12-28 09:00", "2026-12-28 12:00", "2026-12-27 20:00"])
+x("appeler le garage demain à 9h du matin", "Appeler le garage", ["2026-12-28 09:00"])
+x("dîner ce soir à 8h", "Dîner", ["2026-12-27 20:00"])
+for s in ["arroser les plantes matin et soir", "arroser les plantes 2 fois par jour"] { if !WhenParser.expand(s).allSatisfy({ WhenParser.parse($0, now: now, calendar: cal).weekdays.count == 7 }) { bad += 1; print("FAIL not daily: \(s)") } }
+if !WhenParser.routine("arroser les plantes 2 fois par jour") || WhenParser.routine("lait et pain") { bad += 1; print("FAIL routine") }
 func m(_ s: String, _ title: String, _ from: Int, _ to: Int, _ date: String) {
     let r = WhenParser.parse(s, now: now, calendar: cal), d = r.date.map(f.string(from:)) ?? "-"
     if r.title != title || r.monthly?.from != from || r.monthly?.to != to || d != date { bad += 1; print("FAIL \(s)\n  got  \(r.title) | \(r.monthly.map { "\($0.from)-\($0.to)" } ?? "-") | \(d)\n  want \(title) | \(from)-\(to) | \(date)") }

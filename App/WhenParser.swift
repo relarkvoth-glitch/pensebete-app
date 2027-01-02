@@ -19,9 +19,40 @@ enum WhenParser {
         ("juillet|july", 7), ("ao[uû]t|august", 8), ("septembre|september", 9), ("octobre|october", 10), ("novembre|november", 11), ("d[ée]cembre|december", 12)]
     static let B = "(?<![\\p{L}\\p{N}])", E = "(?![\\p{L}\\p{N}])"
 
+    static let daily = "(?:tous les jours|chaque jour|every ?day|daily|(?:\\d|une|deux|trois|quatre) fois par jour|(?:once|twice|(?:\\d|two|three|four) times) (?:a|per) day)"
+    /// A habit, such as "2 fois par jour": always a task, even when it is typed under Groceries.
+    static func routine(_ t: String) -> Bool { plain(t).range(of: B + daily + E, options: [.regularExpression, .caseInsensitive]) != nil }
+
+    /// Rewrites the many ways of saying "every day, morning and evening" into one.
+    static func plain(_ raw: String) -> String {
+        var t = raw.replacingOccurrences(of: "’", with: "'")
+        let opt: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        func has(_ p: String) -> Bool { t.range(of: B + p, options: opt) != nil }
+        func swap(_ p: String, _ with: String) { t = t.replacingOccurrences(of: B + p, with: with, options: opt) }
+        // "9h du matin", "8h le soir"
+        while let r = t.range(of: B + "\\d{1,2}\\s*(?:h(?:eures?)?|:)\\s*(?:[0-5]\\d)?\\s+(?:du|le|au)\\s+(?:matin|soir|midi|apr[èe]s[- ]midi)" + E, options: opt) {
+            let x = String(t[r]), n = x.components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }.compactMap { Int($0) }
+            let late = x.range(of: "soir|midi", options: opt) != nil, hour = late && n[0] < 12 ? n[0] + 12 : n[0]
+            t.replaceSubrange(r, with: n.count > 1 ? "\(hour)h" + String(format: "%02d", n[1]) : "\(hour)h")
+        }
+        swap("(\\d|deux|trois|quatre)\\s*(?:x|fois)\\s*(?:/|par|chaque)\\s*(?:jours?|j)" + E, "$1 fois par jour")
+        swap("(?:une|1)\\s+fois\\s+(?=(?:à|a|le matin|le soir|vers)\\s|(?:le )?(?:matin|soir))", "")
+        swap("once\\s+(?=(?:at|in the)\\s)", "")
+        swap(",?\\s*(?:parce que|car|puisque|vu que)\\s+(?:je dois le faire|c'est)(?=\\s)", "")
+        let each = "(?:(?:tous les|chaque|le|au|du|every|in the|the)\\s+)?", times = has("(?:\\d{1,2}\\s*(?:h|:\\d)|(?:à|at)\\s+\\d|\\d{1,2}\\s*[ap]\\.?m)"), once = has("(?:demain|aujourd'hui|tomorrow|today|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|monday|tuesday|wednesday|thursday|friday|saturday|sunday)")
+        let three = each + "(?:matins?|morning)\\s*,\\s*(?:le )?(?:midis?|noon)\\s*,?\\s*(?:et|and)\\s+" + each + "(?:soirs?|evening|night)" + E
+        let two = each + "(?:matins?|mornings?)\\s*(?:et|and|&)\\s*" + each + "(?:soirs?|evenings?|night)" + E
+        for (p, hours) in [(three, " à 9h, à 12h et à 20h "), (two, " à 9h et à 20h ")] where has(p) {
+            swap(p, times ? " " : hours); if !once, !has(daily + E) { t += " tous les jours" }
+        }
+        for (p, h) in [("matins?", "à 9h"), ("midis?", "à 12h"), ("soirs?", "à 20h")] { let q = "(?:tous les|chaque)\\s+\(p)" + E; if has(q) { swap(q, times ? "tous les jours" : "tous les jours \(h)") } }
+        for (p, h) in [("morning", "at 9am"), ("evening", "at 8pm"), ("night", "at 8pm")] { let q = "every\\s+\(p)" + E; if has(q) { swap(q, times ? "every day" : "every day \(h)") } }
+        return t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+    }
+
     /// "tous les jours à 9h et à 20h" gives one note for each time. "2 fois par jour" with no time means 9:00 and 20:00.
     static func expand(_ raw: String) -> [String] {
-        let t = raw.replacingOccurrences(of: "’", with: "'"), opt: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        let t = plain(raw), opt: String.CompareOptions = [.regularExpression, .caseInsensitive]
         let T = #"(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?|\d{1,2}:\d{2}|\d{1,2}\s*h(?:eures?)?\s*(?:[0-5]\d)?|midi|noon|minuit|midnight)(?![\p{L}\p{N}])"#
         let one = "(?:(?:à|a|at)\\s+\(T)|(?:à|at)\\s+\\d{1,2}(?![\\d:.\\p{L}])|\(T))", sep = #"(?:\s*[,&]\s*(?:(?:et|and)\s+)?|\s+(?:et|and|puis)\s+)"#
         if let r = t.range(of: "\(B)\(one)(?:\(sep)\(one))+", options: opt) {
@@ -105,7 +136,7 @@ enum WhenParser {
         let anyDay = dayNames.map { $0.0 }.joined(separator: "|")
         if let g = take("\(B)(?:tous les|chaque|every)\\s+((?:(?:\(anyDay))s?(?:\\s*,\\s*|\\s+(?:et|and)\\s+(?:les\\s+)?)?)+)\(E)") {
             for (p, n) in dayNames where g[1].range(of: p, options: [.regularExpression, .caseInsensitive]) != nil { out.weekdays.append(n) }
-        } else if take("\(B)(?:tous les jours|chaque jour|every ?day|(?:\\d|une|deux|trois|quatre) fois par jour|(?:once|twice|(?:\\d|two|three|four) times) (?:a|per) day)\(E)") != nil { out.weekdays = Array(1...7) }
+        } else if take("\(B)\(daily)\(E)") != nil { _ = take("\(B)\(daily)\(E)"); out.weekdays = Array(1...7) }
 
         // Day
         var day: Date?, part = "", weekday: Int?

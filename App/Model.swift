@@ -160,7 +160,7 @@ struct Item: Identifiable, Codable, Equatable {
     func add(_ raw: String, tab: Kind) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }
         if let gone = WhenParser.missing(text, strict: tab == .todo) { miss(gone); message = L("To look for again: ", "À reprendre : ") + gone.joined(separator: ", ") + "."; return }
-        if tab == .groceries { let c = WhenParser.hurry(text), n = addGroceries(WhenParser.groceries(c.text), calm: c.someday); message = n == 0 ? L("Already on your list.", "Déjà sur ta liste.") : c.someday ? L("\(n) kept for next time.", "\(n) pour la prochaine fois.") : L("\(n) added.", n > 1 ? "\(n) ajoutés." : "1 ajouté."); return }
+        if tab == .groceries, !WhenParser.routine(text) { let c = WhenParser.hurry(text), n = addGroceries(WhenParser.groceries(c.text), calm: c.someday); message = n == 0 ? L("Already on your list.", "Déjà sur ta liste.") : c.someday ? L("\(n) kept for next time.", "\(n) pour la prochaine fois.") : L("\(n) added.", n > 1 ? "\(n) ajoutés." : "1 ajouté."); return }
         message = L("One moment…", "Un instant…")
         let parts = await Splitter.split(text).flatMap(WhenParser.expand)
         var said: [String] = [], bought = 0, plain = 0, calm = false
