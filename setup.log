@@ -1,0 +1,31 @@
+/Applications/Xcode_26.0.1.app
+/Applications/Xcode_26.0.app
+/Applications/Xcode_26.1.1.app
+/Applications/Xcode_26.1.app
+/Applications/Xcode_26.2.0.app
+/Applications/Xcode_26.2.app
+/Applications/Xcode_26.3.0.app
+/Applications/Xcode_26.3.app
+/Applications/Xcode_26.4.1.app
+/Applications/Xcode_26.4.app
+/Applications/Xcode_26.5.0.app
+/Applications/Xcode_26.5.app
+/Applications/Xcode_26.6.0.app
+/Applications/Xcode_26.6.app
+/Applications/Xcode.app
+Xcode 26.6
+Build version 17F113
+parser: all passed
+/tmp/xcodegen/bin/xcodegen
+⚙️  Generating plists...
+⚙️  Generating project...
+⚙️  Writing project...
+Created project at /Users/runner/work/pensebete-app/pensebete-app/PenseBete.xcodeproj
+Executable=/Users/runner/work/pensebete-app/pensebete-app/dd/Build/Products/Release-iphoneos/PenseBete.app/PenseBete
+[Dict]
+	[Key] com.apple.security.application-groups
+	[Value]
+		[Array]
+			[String] group.com.relarkvoth.pensebete
+PenseBeteWidget.appex
+-rw-r--r--  1 runner  staff  841281 Jan  2 15:58 PenseBete.ipa
